@@ -25,6 +25,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 import pandas as pd
+import yaml
 
 from minegeo import __version__
 from minegeo.app.recipes import BY_ID, RECIPES, STAGES
@@ -48,6 +49,10 @@ DEMO_MINE_FILES = {"collar": "data/resource_collar.csv", "survey": "data/resourc
 MAX_ISSUES_SHOWN = 300
 # recipe inputs that a connected database can fill: demo key -> source table
 SOURCE_TABLES = {"collar": "collar", "survey": "survey", "assay": "interval"}
+SOURCE_KINDS = [{"id": "duckdb", "label": "DuckDB file"}, {"id": "sqlite", "label": "SQLite file"},
+                {"id": "access", "label": "Microsoft Access file"},
+                {"id": "odbc", "label": "ODBC data source (e.g. SQL Server)"},
+                {"id": "file", "label": "Source file (.yaml, advanced)"}]
 
 
 def default_runs_dir() -> Path:
@@ -62,6 +67,7 @@ class App:
         self.runs.mkdir(parents=True, exist_ok=True)
         self.last_seen = time.time()
         self.source_settings = self.runs / "_database.json"
+        self.source_recent = self.runs / "_database_recent.json"
 
     # --- database source ----------------------------------------------------------------------------------------
     def source_status(self) -> dict:
@@ -72,19 +78,104 @@ class App:
             return {"connected": False}
         return {"connected": True, **cfg}
 
-    def connect_source(self, path: str, params: dict | None = None) -> dict:
-        """Open a source file, read every table once to check it, and remember it for later runs."""
+    @property
+    def layouts_dir(self) -> Path:
+        """Your own table layouts: ``<home>/MineGeo/layouts`` (next to the runs folder)."""
+        return self.runs.parent / "layouts"
+
+    def layouts(self) -> list[dict]:
+        """Table layouts for the picker: the built-in standard layout, then every .yaml in :attr:`layouts_dir`."""
+        found = [("standard", resources.files("minegeo.app").joinpath("layouts/standard.yaml"))]
+        if self.layouts_dir.is_dir():
+            found += [(str(p), p) for p in sorted(self.layouts_dir.glob("*.yaml"))]
+        out = []
+        for lid, p in found:
+            try:
+                spec = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+            except (OSError, yaml.YAMLError):
+                continue
+            out.append({"id": lid, "name": str(spec.get("name") or Path(str(p)).stem),
+                        "tables": sorted((spec.get("tables") or {}).keys()), "params": spec.get("params") or {}})
+        return out
+
+    def _layout_spec(self, layout: str) -> dict:
+        if layout in ("", "standard"):
+            text = resources.files("minegeo.app").joinpath("layouts/standard.yaml").read_text(encoding="utf-8")
+        else:
+            text = Path(layout).read_text(encoding="utf-8")
+        return yaml.safe_load(text) or {}
+
+    def source_options(self) -> dict:
+        """What the database picker offers: kinds, table layouts, ODBC data sources and recent databases."""
+        try:
+            import pyodbc
+            dsns = sorted(pyodbc.dataSources())
+        except Exception:   # noqa: BLE001 - no pyodbc or no ODBC manager: just no list
+            dsns = []
+        try:
+            recent = json.loads(self.source_recent.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            recent = []
+        return {"kinds": SOURCE_KINDS, "layouts": self.layouts(), "layouts_folder": str(self.layouts_dir),
+                "dsns": dsns, "recent": recent}
+
+    def pick_file(self, kind: str) -> dict:
+        """Open the Windows (or desktop) file dialog on this computer and return the chosen path."""
+        types = {"duckdb": [("DuckDB database", "*.duckdb *.ddb *.db")],
+                 "sqlite": [("SQLite database", "*.sqlite *.sqlite3 *.db")],
+                 "access": [("Access database", "*.accdb *.mdb")],
+                 "file": [("MineGeo source file", "*.yaml *.yml")]}.get(kind, [])
+        try:
+            import tkinter
+            from tkinter import filedialog
+            root = tkinter.Tk()
+            root.withdraw()
+            root.attributes("-topmost", True)
+            path = filedialog.askopenfilename(parent=root, title="Choose the database",
+                                              filetypes=[*types, ("All files", "*.*")])
+            root.destroy()
+        except Exception as exc:   # noqa: BLE001 - e.g. no desktop: the path can still be typed
+            return {"ok": False, "error": f"The file dialog could not open ({exc}); type the path instead."}
+        return {"ok": bool(path), "path": str(Path(path)) if path else ""}
+
+    def connect_source(self, path: str = "", params: dict | None = None, kind: str = "", target: str = "",
+                       layout: str = "standard") -> dict:
+        """Connect a database and remember it for later runs.
+
+        Either ``path`` (a source file) or ``kind`` + ``target`` (database file, or ODBC data source name /
+        connection string) + ``layout`` (table layout). Every table is read once to check the connection.
+        """
         from minegeo.database.source import load_source, read_source
 
+        params = params or {}
+        picked = None
+        if kind and kind != "file":
+            target = str(target or "").strip().strip('"')
+            if not target:
+                return {"ok": False, "error": "Please choose the database file (or ODBC data source)."}
+            try:
+                spec = self._layout_spec(layout)
+            except (OSError, yaml.YAMLError) as exc:
+                return {"ok": False, "error": f"The table layout could not be read: {exc}"}
+            if kind == "odbc":
+                conn = target if "=" in target else f"DSN={target}"
+                spec["database"] = {"kind": "odbc", "connection": conn}
+            else:
+                spec["database"] = {"kind": kind, "path": str(Path(target).resolve())}
+            label = Path(target).name if kind != "odbc" else target.split(";")[0]
+            spec["name"] = f"{label} - {spec.get('name') or 'layout'}"
+            path = str(self.runs / "_database_source.yaml")
+            Path(path).write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
+            picked = {"kind": kind, "target": target, "layout": layout or "standard"}
         path = str(path or "").strip().strip('"')
         if not path:
-            return {"ok": False, "error": "Please give the path of a source file (.yaml)."}
+            return {"ok": False, "error": "Please choose a database, or give the path of a source file (.yaml)."}
         try:
             src = load_source(path)
-            given = {k: v for k, v in (params or {}).items() if str(v).strip() != ""}
+            given = {k: v for k, v in params.items() if str(v).strip() != ""}
             tables, issues = read_source(src, params=given)
         except FileNotFoundError:
-            return {"ok": False, "error": f"Source file not found: {path}"}
+            return {"ok": False, "error": f"File not found: {path}"}
         except (ValueError, KeyError) as exc:
             return {"ok": False, "error": f"Could not read the database: {exc}"}
         except Exception as exc:   # noqa: BLE001 - a driver error is shown in plain words
@@ -92,9 +183,21 @@ class App:
         cfg = {"path": str(Path(path).resolve()), "name": src.name, "kind": src.kind, "describe": src.describe(),
                "params": {**src.params, **given}, "counts": {t: len(df) for t, df in tables.items()},
                "n_errors": int((issues["level"] == "error").sum()) if len(issues) else 0,
-               "connected_at": dt.datetime.now().isoformat(timespec="seconds")}
+               "picked": picked, "connected_at": dt.datetime.now().isoformat(timespec="seconds")}
         self.source_settings.write_text(json.dumps(cfg, indent=2, default=str), encoding="utf-8")
+        self._remember({"label": src.describe(), "path": None if picked else cfg["path"], **(picked or {}),
+                        "params": cfg["params"]})
         return {"ok": True, **self.source_status()}
+
+    def _remember(self, item: dict) -> None:
+        try:
+            recent = json.loads(self.source_recent.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            recent = []
+        key = (item.get("path"), item.get("kind"), item.get("target"), item.get("layout"))
+        recent = [item] + [r for r in recent if (r.get("path"), r.get("kind"), r.get("target"), r.get("layout"))
+                           != key]
+        self.source_recent.write_text(json.dumps(recent[:6], indent=2, default=str), encoding="utf-8")
 
     def disconnect_source(self) -> dict:
         if self.source_settings.exists():
@@ -283,6 +386,8 @@ def make_handler(app: App):
                 return self._json(app.list_runs())
             if u.path == "/api/source":
                 return self._json(app.source_status())
+            if u.path == "/api/source/options":
+                return self._json(app.source_options())
             if u.path.startswith("/files/"):
                 parts = [unquote(x) for x in u.path.split("/")[2:]]
                 p = app.file_path(parts[0], "/".join(parts[1:])) if len(parts) >= 2 else None
@@ -307,7 +412,11 @@ def make_handler(app: App):
                                           bool(body.get("use_demo")), body.get("repeat_of"),
                                           bool(body.get("use_source"))))
             if u.path == "/api/source":
-                return self._json(app.connect_source(body.get("path", ""), body.get("params") or {}))
+                return self._json(app.connect_source(body.get("path", ""), body.get("params") or {},
+                                                     body.get("kind", ""), body.get("target", ""),
+                                                     body.get("layout", "standard")))
+            if u.path == "/api/source/pick":
+                return self._json(app.pick_file(body.get("kind", "")))
             if u.path == "/api/source/clear":
                 return self._json(app.disconnect_source())
             return self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)

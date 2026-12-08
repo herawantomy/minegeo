@@ -55,7 +55,7 @@ minegeo = "minegeo.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-minegeo = ["app/static/*"]
+minegeo = ["app/static/*", "app/layouts/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

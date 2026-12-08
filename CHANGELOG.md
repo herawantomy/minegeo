@@ -16,8 +16,11 @@ release may change. Each entry lists **Upgrade notes** when existing scripts nee
   - Python: `minegeo.database.load_source`, `source_from_dict`, `read_source`, `check_select`,
     `write_source_tables` (Beta).
   - Command line: `minegeo db-read source.yaml --out folder [--table ...] [--set name=value]`.
-  - App: a **Database** card on the home page connects a source file and remembers it; every task that needs
-    collar, survey or assays gets a **Run on database** button; new task **Read from a database** (stage A).
+  - App: a **Database** card on the home page picks the database: type (DuckDB, SQLite, Access, ODBC data
+    source or source file), **Browse...** for the file (or the list of ODBC data sources), a **Table layout**
+    (built-in standard tables, or your own layouts in `<home>/MineGeo/layouts`), and **Recent databases**. Every
+    task that needs collar, survey or assays gets a **Run on database** button; new task **Read from a database**
+    (stage A).
 - Optional extra `duckdb` (`pip install minegeo[duckdb]`).
 - The offline installer includes the database extras (duckdb and pyodbc), so the app can connect to DuckDB,
   Access and ODBC databases without internet.

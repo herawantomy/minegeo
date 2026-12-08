@@ -71,11 +71,22 @@ repository.
 
 ## Using it
 
-**In the app.** On the home page, under **Database**, paste the path of the source file and press **Connect**.
-MineGeo reads every table once, shows the row counts and remembers the source. Every task that needs collar,
-survey or assay data then has a **Run on database** button. Any of those files that you leave empty are read from
-the database, and the copy used is saved in the run folder. The task **Read from a database** (stage A) saves
-the tables as CSV files and checks them against the data contract.
+**In the app.** The **Database** card at the top of the home page connects a database:
+
+1. **Database type**: DuckDB file, SQLite file, Microsoft Access file, ODBC data source (e.g. SQL Server), or a
+   source file (.yaml).
+2. **Browse...** opens the file dialog to choose the database file. For ODBC, choose a data source from the list
+   (the ODBC data sources set up on this computer) or type a connection string.
+3. **Table layout**: how the database's tables map to collar, survey and assays. *MineGeo standard tables* is
+   for a database with tables named `collar`, `survey` and `interval` that already use MineGeo column names.
+   Your own layouts are `.yaml` files in `<home>/MineGeo/layouts`. They look like a source file without the
+   `database` block, so the same layout works for every copy of the same kind of database.
+4. **Connect** reads every table once, shows the row counts and remembers the database. **Recent databases**
+   reconnects with one click, and the values in `params` (e.g. a dataset or project) can be changed on the card.
+
+Every task that needs collar, survey or assay data then has a **Run on database** button. Any of those files that
+you leave empty are read from the database, and the copy used is saved in the run folder. The task **Read from a
+database** (stage A) saves the tables as CSV files and checks them against the data contract.
 
 **From the command line:**
 

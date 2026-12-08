@@ -1,0 +1,8 @@
+# Built-in table layout: a database whose tables are named collar, survey and interval and already use the
+# MineGeo column names (for example a database written from MineGeo CSV files). Save your own layouts as .yaml
+# files in <home>/MineGeo/layouts; they then appear in the app's "Table layout" list.
+name: MineGeo standard tables (collar, survey, interval)
+tables:
+  collar: {from: collar}
+  survey: {from: survey}
+  interval: {from: interval}

@@ -200,7 +200,7 @@ def test_access_and_odbc_connect_read_only_with_brackets(tmp_path, monkeypatch, 
     assert sql.startswith("SELECT [HoleID], [East], [North], [RL], [MaxDepth] FROM dbo.holes WHERE proj = ?")
     assert values == ["P1"] and log[-1] == "closed"
     assert tables["collar"]["hole_id"].tolist() == ["H1"]
-    assert "ODBC connection" in src.describe() or "mine.accdb" in src.describe()
+    assert src.describe() in ("mine.accdb (access)", "ODBC connection (odbc)")
     assert "srv" not in src.describe()                                     # the connection string is never shown
 
 
@@ -229,3 +229,54 @@ def test_app_connects_and_runs_on_the_database(sqlite_source, tmp_path):
     assert not app.connect_source(str(tmp_path / "nope.yaml"))["ok"]
     assert app.disconnect_source() == {"ok": True, "connected": False}
     assert not App(tmp_path / "runs").source_status()["connected"]
+
+
+def test_app_picker_connects_by_type_file_and_layout(tmp_path):
+    db = tmp_path / "standard.sqlite"                                      # tables already in MineGeo names
+    con = sqlite3.connect(db)
+    COLLAR.rename(columns={"HoleID": "hole_id", "East": "x", "North": "y", "RL": "z", "MaxDepth": "depth"}) \
+        .assign(crs="EPSG:32633").to_sql("collar", con, index=False)
+    SURVEY.rename(columns={"HoleID": "hole_id", "Depth": "depth", "Az": "azimuth", "Dip": "dip"}) \
+        .to_sql("survey", con, index=False)
+    SAMPLES.rename(columns={"HoleID": "hole_id", "FromM": "from_m", "ToM": "to_m"}).to_sql("interval", con, index=False)
+    con.commit()
+    con.close()
+    app = App(tmp_path / "MineGeo" / "runs")
+    opts = app.source_options()
+    assert [k["id"] for k in opts["kinds"]] == ["duckdb", "sqlite", "access", "odbc", "file"]
+    assert opts["layouts"][0]["id"] == "standard" and opts["recent"] == []
+    st = app.connect_source(kind="sqlite", target=str(db), layout="standard")
+    assert st["ok"] and st["counts"] == {"collar": 3, "survey": 3, "interval": 6}
+    assert st["picked"] == {"kind": "sqlite", "target": str(db), "layout": "standard"}
+    assert app.run("desurvey", {}, {}, use_source=True)["ok"]
+
+    layouts = tmp_path / "MineGeo" / "layouts"                             # a user's own layout appears in the list
+    layouts.mkdir()
+    (layouts / "my_site.yaml").write_text(yaml.safe_dump({k: v for k, v in SPEC.items() if k != "database"},
+                                                         sort_keys=False), encoding="utf-8")
+    assert [x["name"] for x in app.source_options()["layouts"]][1] == "Test mine"
+    con = sqlite3.connect(tmp_path / "site.sqlite")
+    _fill(con)
+    con.commit()
+    con.close()
+    st = app.connect_source(kind="sqlite", target=str(tmp_path / "site.sqlite"), layout=str(layouts / "my_site.yaml"),
+                            params={"project": "P2"})
+    assert st["ok"] and st["counts"]["collar"] == 1 and st["params"] == {"project": "P2"}
+    recent = app.source_options()["recent"]
+    assert len(recent) == 2 and recent[0]["layout"].endswith("my_site.yaml")
+    assert recent[0]["params"] == {"project": "P2"}
+    assert not app.connect_source(kind="sqlite", target="")["ok"]
+    assert not app.connect_source(kind="sqlite", target=str(db), layout=str(layouts / "missing.yaml"))["ok"]
+
+
+def test_odbc_picker_turns_a_data_source_name_into_a_connection(tmp_path, monkeypatch):
+    log, calls = [], []
+    monkeypatch.setitem(sys.modules, "pyodbc", types.SimpleNamespace(
+        connect=lambda s, **kw: calls.append(s) or _FakeConnection(log), dataSources=lambda: {"MineDB": "SQL Server"}))
+    app = App(tmp_path / "runs")
+    assert app.source_options()["dsns"] == ["MineDB"]
+    layout = tmp_path / "collar_only.yaml"
+    layout.write_text(yaml.safe_dump({"params": {"project": "P1"}, "tables": {"collar": SPEC["tables"]["collar"]}}),
+                      encoding="utf-8")
+    st = app.connect_source(kind="odbc", target="MineDB", layout=str(layout))
+    assert st["ok"] and calls == ["DSN=MineDB"] and st["counts"] == {"collar": 1}

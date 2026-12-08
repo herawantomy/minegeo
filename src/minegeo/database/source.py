@@ -77,7 +77,7 @@ class Source:
     def describe(self) -> str:
         """Kind and file name, never the connection string (it may hold a server name or a password)."""
         what = Path(self.target).name if self.kind != "odbc" else "ODBC connection"
-        return f"{self.name or what} ({self.kind}: {what})"
+        return f"{self.name} ({self.kind})" if self.name else f"{what} ({self.kind})"
 
 
 def load_source(path: str | Path) -> Source:

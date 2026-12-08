@@ -19,6 +19,8 @@ release may change. Each entry lists **Upgrade notes** when existing scripts nee
   - App: a **Database** card on the home page connects a source file and remembers it; every task that needs
     collar, survey or assays gets a **Run on database** button; new task **Read from a database** (stage A).
 - Optional extra `duckdb` (`pip install minegeo[duckdb]`).
+- The offline installer includes the database extras (duckdb and pyodbc), so the app can connect to DuckDB,
+  Access and ODBC databases without internet.
 
 ## 1.0.0 - 2026-12-08
 

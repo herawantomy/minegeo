@@ -33,7 +33,7 @@ if not exist "%MINEGEO_HOME%\venv\Scripts\python.exe" (
   goto :end
 )
 echo  [..] Installing MineGeo from this folder (offline) ...
-"%MINEGEO_HOME%\venv\Scripts\python.exe" -m pip install --no-index --find-links "%~dp0files\wheels" --upgrade --quiet minegeo
+"%MINEGEO_HOME%\venv\Scripts\python.exe" -m pip install --no-index --find-links "%~dp0files\wheels" --upgrade --quiet "minegeo[db,duckdb]"
 if errorlevel 1 (echo  [X] MineGeo could not be installed - see the messages above. & goto :end)
 rem one quoted token only: cmd strips the outer quotes when a for /f command holds more than two
 for /f "usebackq tokens=2" %%v in (`"%MINEGEO_HOME%\venv\Scripts\python.exe" -m minegeo.cli --version`) do set "MGV=%%v"

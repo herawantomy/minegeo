@@ -27,6 +27,9 @@ REPO = Path(__file__).resolve().parents[1]
 HERE = Path(__file__).resolve().parent
 
 
+EXTRAS = "db,duckdb"
+
+
 def _version() -> str:
     for line in (REPO / "pyproject.toml").read_text(encoding="utf-8").splitlines():
         if line.strip().startswith("version"):
@@ -54,9 +57,10 @@ def build(python_exe: Path, wheel_dirs: list[Path], out: Path, download_missing:
     own = next(wheels.glob("minegeo-*.whl"))
 
     print("2/4 dependency wheels for Windows 64-bit, Python 3.13")
-    base = ["download", str(own), "-d", str(wheels), "--only-binary=:all:", "--platform", "win_amd64",
-            "--python-version", "3.13", "--implementation", "cp"]
-    links = [a for d in wheel_dirs for a in ("--find-links", str(d))]
+    # with the database extras: duckdb (DuckDB files) and pyodbc (Access and ODBC databases)
+    base = ["download", f"minegeo[{EXTRAS}]=={version}", "-d", str(wheels), "--only-binary=:all:",
+            "--platform", "win_amd64", "--python-version", "3.13", "--implementation", "cp"]
+    links = [a for d in [wheels, *wheel_dirs] for a in ("--find-links", str(d))]
     r = _pip(*base, "--no-index", *links)
     if r.returncode:
         if not download_missing:

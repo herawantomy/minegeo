@@ -7,6 +7,7 @@ built yet are listed with the release they arrive in, so the home screen shows t
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,6 +70,47 @@ class Recipe:
 
 def _csv(path: Path | None) -> pd.DataFrame | None:
     return pd.read_csv(path) if path else None
+
+
+SAME_UNIT = {"gpt": "ppm", "ppm": "gpt"}          # g/t and ppm are the same grade unit
+
+
+def _grade_in(columns, name: str) -> str | None:
+    """The column holding grade ``name``: the name itself, or the same element in the twin unit (Au_gpt = Au_ppm)."""
+    cols = list(columns)
+    if name in cols:
+        return name
+    el, _, unit = str(name).rpartition("_")
+    twin = f"{el}_{SAME_UNIT[unit.lower()]}" if el and unit.lower() in SAME_UNIT else None
+    return twin if twin in cols else None
+
+
+def _grades_text(columns) -> str:
+    from minegeo.core.contract import grade_columns
+
+    found = list(grade_columns(columns))
+    return ", ".join(found) if found else "none"
+
+
+def _grade_or_fail(columns, name: str, what: str, notes: list[str]) -> str:
+    """Resolve one grade name, noting a ppm / g/t swap; ValueError listing the grade columns when it is missing."""
+    col = _grade_in(columns, name)
+    if col is None:
+        raise ValueError(f"the {what} have no grade column {name!r}; their grade columns are: {_grades_text(columns)}")
+    if col != name:
+        notes.append(f"{name} read as {col} (ppm = g/t)")
+    return col
+
+
+def _map_grades(d: dict, columns, notes: list[str]) -> dict:
+    """Keys of ``d`` turned into the file's column names where a ppm / g/t twin exists; others are kept as given."""
+    out = {}
+    for k, v in d.items():
+        col = _grade_in(columns, k)
+        if col and col != k:
+            notes.append(f"{k} read as {col} (ppm = g/t)")
+        out[col or k] = v
+    return out
 
 
 def _pairs(text: str, sep: str = "=") -> dict[str, str]:
@@ -381,13 +423,13 @@ def run_variogram(files, p, out: Path) -> RunResult:
         comps = comps[comps["domain"].astype(str) == str(p["domain"])]
         if comps.empty:
             raise ValueError(f"no composites in domain {p['domain']!r}")
-    grade, lag, n = p["grade"], float(p["lag"]), int(float(p["n_lags"]))
-    if grade not in comps.columns:
-        raise ValueError(f"the composites have no column {grade!r}")
+    notes: list[str] = []
+    grade = _grade_or_fail(comps.columns, p["grade"], "composites", notes)
+    lag, n = float(p["lag"]), int(float(p["n_lags"]))
     omni = experimental(comps, grade, lag, n)
     omni.insert(0, "direction", "omnidirectional")
-    lines = [f"{len(comps)} composites{' in domain ' + str(p['domain']) if p.get('domain') else ''}, "
-             f"variance {comps[grade].var():.4g}"]
+    lines = notes + [f"{len(comps)} composites{' in domain ' + str(p['domain']) if p.get('domain') else ''}, "
+                     f"variance {comps[grade].var():.4g}"]
     try:
         f = fit_spherical(omni)
         lines.append(f"omnidirectional fit: nugget {f['nugget']:.3g}, sill {f['sill']:.3g}, range {f['range']:.0f} m")
@@ -441,9 +483,8 @@ def run_ore_probability(files, p, out: Path) -> RunResult:
     if not {"x", "y", "z"} <= set(comps.columns):
         raise ValueError("the composites need x, y, z coordinates - run Composite samples with collar and survey "
                          "files first")
-    grade = p["grade"]
-    if grade not in comps.columns:
-        raise ValueError(f"the composites have no column {grade!r}")
+    swaps: list[str] = []
+    grade = _grade_or_fail(comps.columns, p["grade"], "composites", swaps)
     cutoffs = sorted(set(_floats(p["cutoffs"]) + [float(p["cutoff"])]))
     rng = [float(v) for v in str(p["ranges"]).split("/")]
     rng = rng * 3 if len(rng) == 1 else rng
@@ -465,8 +506,9 @@ def run_ore_probability(files, p, out: Path) -> RunResult:
     density = "density" if "density" in prob.columns else 2.7
     (out / "probability.json").write_text(json.dumps(slider_data(prob, grade, cutoffs, density)), encoding="utf-8")
     t = prob["dx"] * prob["dy"] * prob["dz"] * (prob["density"] if density == "density" else density)
-    lines = [f"{len(prob)} blocks ({source}); probability of {grade} >= each of {', '.join(f'{c:g}' for c in cutoffs)}",
-             f"at cut-off {float(p['cutoff']):g} and required probability {req:.0%}:"]
+    cuts = ", ".join(f"{c:g}" for c in cutoffs)
+    lines = swaps + [f"{len(prob)} blocks ({source}); probability of {grade} >= each of {cuts}",
+                     f"at cut-off {float(p['cutoff']):g} and required probability {req:.0%}:"]
     for cls in ("Ore", "Uncertain", "Waste", "Unestimated"):
         m = prob["ore_class"] == cls
         if m.any():
@@ -480,17 +522,22 @@ def run_ore_map(files, p, out: Path) -> RunResult:
 
     blocks = _csv(files["blocks"])
     if not p.get("crs"):
-        raise ValueError("give the coordinate system of the blocks, e.g. EPSG:32633")
+        raise ValueError("give the coordinate system of the blocks, e.g. EPSG:32633, or the name of a local mine grid")
+    swaps: list[str] = []
+    rule = re.sub(r"\b[A-Za-z]{1,3}_(?:gpt|ppm)\b",
+                  lambda m: _map_grades({m.group(0): 0}, blocks.columns, swaps).popitem()[0], str(p["rule"]))
     try:
-        ore = blocks.eval(p["rule"]).astype(bool)
+        ore = blocks.eval(rule).astype(bool)
     except Exception as exc:  # noqa: BLE001 - shown to the user in plain words
-        raise ValueError(f"the ore rule '{p['rule']}' could not be read: {exc}") from exc
+        raise ValueError(f"the ore rule '{p['rule']}' could not be read ({exc}); the grade columns of the block "
+                         f"file are: {_grades_text(blocks.columns)}") from exc
     polys, owner = propose_polygons(blocks, ore, min_width=float(p["min_width"]), crs=p["crs"],
                                     prefix=p.get("prefix") or "ORE")
     blocks["polygon_id"] = owner
     polys.to_csv(out / "ore_polygons.csv", index=False)
     blocks.to_csv(out / "blocks_with_polygons.csv", index=False)
-    lines = [f"{int(ore.sum())} ore blocks (rule: {p['rule']}) -> {len(polys)} draft polygons, minimum width "
+    lines = list(dict.fromkeys(swaps)) + [f"{int(ore.sum())} ore blocks (rule: {rule}) -> {len(polys)} draft polygons, "
+                                          f"minimum width "
              f"{float(p['min_width']):g} m"]
     if len(polys):
         lost = int(ore.sum()) - int(polys["blocks"].sum())
@@ -541,23 +588,32 @@ def run_cutoff(files, p, out: Path) -> RunResult:
     blocks = _csv(files["blocks"])
     lines = []
     if p["mode"] == "any grade above its cut-off":
-        ore = {k: float(v) for k, v in _pairs(p["ore"]).items()}
-        mineral = {k: float(v) for k, v in _pairs(p["mineralised"]).items()}
+        swaps: list[str] = []
+        ore = _map_grades({k: float(v) for k, v in _pairs(p["ore"]).items()}, blocks.columns, swaps)
+        mineral = _map_grades({k: float(v) for k, v in _pairs(p["mineralised"]).items()}, blocks.columns, swaps)
         skipped = sorted(c for c in {**ore, **mineral} if c not in blocks.columns)
+        if len(skipped) == len({**ore, **mineral}):
+            raise ValueError(f"none of the cut-off grades ({', '.join(skipped)}) is a column of the block file; its "
+                             f"grade columns are: {_grades_text(blocks.columns)}")
+        lines.extend(dict.fromkeys(swaps))
         blocks["class"] = classify(blocks, [("Ore", ore), ("Mineralised", mineral)], mode="any")
         rule = " or ".join(f"{k} >= {v:g}" for k, v in ore.items() if k in blocks.columns)
         lines.append(f"Ore when {rule}")
         if skipped:
             lines.append(f"not in this block model, so not used: {', '.join(skipped)}")
     else:
+        swaps = []
         base = p["base"]
         factors = equivalent_factors(base, {k: float(v) for k, v in _pairs(p["prices"]).items()},
                                      {k: float(v) for k, v in _pairs(p["recoveries"]).items()},
                                      {k: float(v) for k, v in _pairs(p["payables"]).items()})
+        factors = _map_grades(factors, blocks.columns, swaps)
+        lines.extend(dict.fromkeys(swaps))
         absent = sorted(k for k in factors if k not in blocks.columns)
         factors = {k: v for k, v in factors.items() if k in blocks.columns}
         if not factors:
-            raise ValueError("none of the priced grades is a column of the block file")
+            raise ValueError("none of the priced grades is a column of the block file; its grade columns are: "
+                             f"{_grades_text(blocks.columns)}")
         if absent:
             lines.append(f"not in this block model, so not counted: {', '.join(absent)}")
         eq = base.split("_")[0] + "Eq_" + base.split("_")[1]

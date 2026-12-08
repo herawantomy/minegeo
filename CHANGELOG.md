@@ -5,6 +5,16 @@ release may change. Each entry lists **Upgrade notes** when existing scripts nee
 
 ## Unreleased
 
+## 1.1.1 - 2026-12-08
+
+### Fixed
+- The app treats `ppm` and `g/t` grades as the same: a form that asks for `Au_gpt` uses `Au_ppm` when that is the
+  column in the file (and the other way round), and says so in the result. This applies to cut-off classes, the
+  ore rule of ore polygons, ore probability and variograms. Databases often store gold as `Au_ppm`, while the
+  forms default to `Au_gpt`.
+- When no grade named in a form is in the file, the message now lists the file's grade columns.
+- The ore polygon form explains that a local mine grid name is accepted as the coordinate system.
+
 ## 1.1.0 - 2026-12-08
 
 ### Added

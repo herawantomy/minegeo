@@ -85,3 +85,30 @@ def test_missing_demo_mine_gives_a_clear_message(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "DEMO_MINE", tmp_path / "no_demo_here")
     res = App(tmp_path).run("kriging", {}, {}, use_demo=True)
     assert not res["ok"] and "MINEGEO_DEMO" in res["error"]
+
+
+def test_ppm_and_gpt_are_the_same_grade(tmp_path):
+    from minegeo.app.recipes import _grade_in
+
+    assert _grade_in(["x", "Au_ppm"], "Au_gpt") == "Au_ppm" and _grade_in(["Au_gpt"], "Au_ppm") == "Au_gpt"
+    assert _grade_in(["Au_ppb"], "Au_gpt") is None and _grade_in(["Cu_pct"], "Cu_pct") == "Cu_pct"
+    blocks = pd.DataFrame({"x": [0.0, 10.0], "y": 0.0, "z": 0.0, "dx": 10.0, "dy": 10.0, "dz": 5.0,
+                           "Au_ppm": [2.0, 0.05], "Ag_ppm": [10.0, 1.0]})
+    blocks.to_csv(tmp_path / "bm.csv", index=False)
+    files = {"blocks": {"filename": "bm.csv", "b64": base64.b64encode((tmp_path / "bm.csv").read_bytes()).decode()}}
+    app = App(tmp_path / "runs")
+    res = app.run("cutoff_classes", {}, files)                         # form defaults: Au_gpt, Cu_pct, Zn_pct
+    assert res["ok"], res["summary"]
+    assert any("Au_gpt read as Au_ppm" in s for s in res["summary"])
+    res = app.run("cutoff_classes", {"ore": "Zn_pct=1", "mineralised": "Zn_pct=0.3"}, files)
+    assert not res["ok"] and "grade columns are: Au_ppm, Ag_ppm" in res["summary"][0]
+
+
+def test_ore_rule_finds_the_ppm_twin(tmp_path):
+    blocks = pd.DataFrame({"x": [0.0, 10.0, 20.0], "y": 0.0, "z": 0.0, "dx": 10.0, "dy": 10.0, "dz": 5.0,
+                           "Au_ppm": [2.0, 3.0, 0.05]})
+    blocks.to_csv(tmp_path / "bm.csv", index=False)
+    files = {"blocks": {"filename": "bm.csv", "b64": base64.b64encode((tmp_path / "bm.csv").read_bytes()).decode()}}
+    res = App(tmp_path / "runs").run("ore_map", {"crs": "DEMO_GRID", "min_width": 5}, files)   # rule: Au_gpt >= 1
+    assert res["ok"], res["summary"]
+    assert res["summary"][0] == "Au_gpt read as Au_ppm (ppm = g/t)" and "rule: Au_ppm >= 1" in res["summary"][1]

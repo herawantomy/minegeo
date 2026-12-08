@@ -6,12 +6,15 @@ reference of every public function and docstring is built by CI (see "API refere
 
 ## Versions
 
-MineGeo uses `MAJOR.MINOR.PATCH` version numbers. Until 1.0:
+MineGeo follows [semantic versioning](https://semver.org) (`MAJOR.MINOR.PATCH`) from 1.0.0:
 
-- **PATCH** (0.5.1 → 0.5.2): bug fixes, new checks, new issue codes and new optional arguments only.
+- **PATCH** (1.0.0 → 1.0.1): bug fixes, new checks, new issue codes and new optional arguments only.
   Existing calls keep working and return the same columns.
-- **MINOR** (0.5 → 0.6): may change a **Beta** or **Experimental** function. A **Stable** function changes only
-  after one minor release with a `DeprecationWarning`, and [CHANGELOG.md](../CHANGELOG.md) says what to change.
+- **MINOR** (1.0 → 1.1): new functions and features. It may change a **Beta** or **Experimental** function, never
+  a **Stable** one.
+- **MAJOR** (1.x → 2.0): the only release that may change or remove a **Stable** function, and only after at
+  least one minor release that warns with a `DeprecationWarning`. [CHANGELOG.md](../CHANGELOG.md) says what to
+  change.
 - A new issue `check` code, or a new column added at the end of an output table, is not a breaking change.
   Read issue tables by `level` and `check`, and read output columns by name, never by position.
 

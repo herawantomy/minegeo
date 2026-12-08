@@ -5,6 +5,11 @@ release may change. Each entry lists **Upgrade notes** when existing scripts nee
 
 ## Unreleased
 
+## 1.0.0 - 2026-12-08
+
+First public release. The functions marked **Stable** in [docs/API.md](docs/API.md) now follow semantic
+versioning: their arguments, output columns and issue codes stay the same across all 1.x releases.
+
 ### Added
 - Continuous integration (`.github/workflows/ci.yml`):
   - ruff lint and mypy on the typed core

@@ -6,7 +6,7 @@ MineGeo is a toolkit for **day-to-day mine geology work**: data checks, composit
 ore/waste decisions, depletion, production records and reconciliation. It helps a qualified geologist do and
 document that work. It does not replace the geologist's judgement.
 
-> **Disclaimer.** MineGeo is early-development software (version 0.x), provided "as is" under the MIT licence
+> **Disclaimer.** MineGeo is open-source software provided "as is" under the MIT licence
 > with no warranty. Its results are not a Mineral Resource or Ore Reserve estimate and are not certified for
 > public reporting under JORC, NI 43-101, SAMREC, S-K 1300, KCMI or any other code. Any estimate, classification,
 > ore/waste decision or reconciliation used for mine planning, financial decisions or public reporting must be

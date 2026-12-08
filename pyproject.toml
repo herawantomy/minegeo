@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "minegeo"
-version = "0.5.1"
+version = "1.0.0"
 description = "Open-source Python toolkit for mine geology: drillhole QA/QC, desurvey, compositing, kriging, grade control, depletion and F1/F2/F3 reconciliation."
 readme = "README.md"
 license = "MIT"
@@ -15,7 +15,7 @@ keywords = ["mining", "geology", "mine geology", "grade control", "reconciliatio
             "drillhole", "desurvey", "compositing", "block model", "resource estimation", "QAQC", "assay",
             "ore control", "digmap", "depletion", "stockpile", "F1 F2 F3", "earth sciences"]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Science/Research",
   "Intended Audience :: End Users/Desktop",
   "Topic :: Scientific/Engineering",

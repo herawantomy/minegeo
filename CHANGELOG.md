@@ -5,6 +5,21 @@ release may change. Each entry lists **Upgrade notes** when existing scripts nee
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-08
+
+### Added
+- Database sources ([docs/database_sources.md](docs/database_sources.md)): read the collar, survey and interval
+  tables straight from a **DuckDB**, **SQLite**, **Microsoft Access** or **ODBC** database (e.g. SQL Server),
+  read-only. A source file (YAML) picks the database `kind` and maps its tables or `SELECT` queries to MineGeo
+  columns, with `:name` placeholders filled from `params`. Only single `SELECT` / `WITH` statements are run, every
+  connection is read-only, and every table read is checked against the data contract.
+  - Python: `minegeo.database.load_source`, `source_from_dict`, `read_source`, `check_select`,
+    `write_source_tables` (Beta).
+  - Command line: `minegeo db-read source.yaml --out folder [--table ...] [--set name=value]`.
+  - App: a **Database** card on the home page connects a source file and remembers it; every task that needs
+    collar, survey or assays gets a **Run on database** button; new task **Read from a database** (stage A).
+- Optional extra `duckdb` (`pip install minegeo[duckdb]`).
+
 ## 1.0.0 - 2026-12-08
 
 First public release. The functions marked **Stable** in [docs/API.md](docs/API.md) now follow semantic

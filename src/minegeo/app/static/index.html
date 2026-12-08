@@ -49,16 +49,34 @@ section{margin-top:26px}
 <header><h1 onclick="home()">MineGeo</h1><span class="v" id="ver"></span><span class="runs" id="runsdir"></span></header>
 <main id="main"><p class="muted">Loading...</p></main>
 <script>
-const S={recipes:[],stages:{},runs:[]};
+const S={recipes:[],stages:{},runs:[],source:{connected:false}};
 const $=s=>document.querySelector(s);
 const esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 async function api(p,b){const r=await fetch(p,b?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}:{});return r.json()}
 async function load(){const d=await api("/api/recipes");S.recipes=d.recipes;S.stages=d.stages;
 $("#ver").textContent="v"+d.version+" - works offline, data stays on this computer";$("#runsdir").textContent="Runs folder: "+d.runs_folder;
-S.runs=await api("/api/runs");home()}
+S.runs=await api("/api/runs");S.source=await api("/api/source");home()}
 setInterval(()=>fetch("/api/ping").catch(()=>{}),60000);
 
-function home(){const m=$("#main");let h='<div class="tiles">';
+function dbHtml(){const d=S.source;
+if(d.connected){const c=d.counts||{},par=Object.entries(d.params||{});
+return `<div class="card db" style="margin-bottom:16px"><b>Database</b> <span class="badge">connected</span>
+<p>${esc(d.describe)}: ${Object.entries(c).map(([t,n])=>`${esc(t)} ${Number(n).toLocaleString()} rows`).join(", ")}${d.n_errors?` <span class="err">(${d.n_errors} data errors - run "Read from a database" to see them)</span>`:""}</p>
+${par.length?`<div class="ctl" style="margin-top:8px">${par.map(([k,v])=>`<label>${esc(k)} <input type="text" data-dbp="${esc(k)}" value="${esc(v)}" style="width:140px"></label>`).join("")}</div>`:""}
+<div class="btns"><button class="sec" onclick="connectDb(true)">Reload${par.length?" with these values":""}</button><button class="sec" onclick="disconnectDb()">Disconnect</button></div>
+<p class="muted" style="font-size:12px;margin-top:6px">Source file: ${esc(d.path)}. Tasks that need collar, survey or assays now have a <b>Run on database</b> button. MineGeo only reads from the database.</p></div>`}
+return `<div class="card db" style="margin-bottom:16px"><b>Database</b> <span class="badge">not connected</span>
+<p>Read collar, survey and assays straight from a DuckDB, SQLite, Access or ODBC database (read-only). Give the path of a source file (.yaml) that says which database to open and how its tables map to MineGeo.</p>
+<div class="btns"><input type="text" id="dbpath" placeholder="Path of the source file, e.g. D:/data/mine_source.yaml" style="flex:1;max-width:560px"><button onclick="connectDb(false)">Connect</button></div><p id="dbmsg" class="err"></p></div>`}
+async function connectDb(reload){const path=reload?S.source.path:($("#dbpath").value||"").trim(),params={};
+document.querySelectorAll("[data-dbp]").forEach(e=>params[e.dataset.dbp]=e.value);
+document.querySelectorAll(".db button").forEach(b=>b.disabled=true);
+const r=await api("/api/source",{path,params});if(r.ok){S.source=r;home()}else{document.querySelectorAll(".db button").forEach(b=>b.disabled=false);
+const m=$("#dbmsg");if(m)m.textContent=r.error;else alertBox(r.error)}}
+function alertBox(t){const c=document.querySelector(".db");if(c)c.insertAdjacentHTML("beforeend",`<p class="err">${esc(t)}</p>`)}
+async function disconnectDb(){S.source=await api("/api/source/clear",{});S.source.connected=false;home()}
+
+function home(){const m=$("#main");let h=dbHtml()+'<div class="tiles">';
 for(const[k,s]of Object.entries(S.stages)){const rs=S.recipes.filter(r=>r.stage===k),live=rs.filter(r=>!r.planned).length;
 h+=`<div class="tile" onclick="stage('${k}')"><div class="letter">${k}</div><h3>${esc(s.title)}</h3><p>${esc(s.subtitle)}</p>
 <div class="n">${live} ready${rs.length>live?`, ${rs.length-live} coming`:""}</div></div>`}
@@ -67,7 +85,7 @@ h+='</div>'+runsHtml(S.runs,"Recent runs");m.innerHTML=h}
 function runsHtml(runs,title){if(!runs.length)return`<section><h2>${title}</h2><p class="muted">No runs yet. Pick a stage above; every recipe can try the demo data first.</p></section>`;
 let h=`<section><h2>${title}</h2><div class="card scroll"><table class="runs-list"><tr><th>When</th><th>Task</th><th>Result</th><th></th></tr>`;
 for(const r of runs.slice(0,15)){const st=r.status==="ok"?"ok":"failed";
-h+=`<tr><td>${esc((r.started||"").replace("T"," "))}</td><td>${esc(r.title||r.recipe)}${r.demo?' <span class="badge">demo</span>':""}</td>
+h+=`<tr><td>${esc((r.started||"").replace("T"," "))}</td><td>${esc(r.title||r.recipe)}${r.demo?' <span class="badge">demo</span>':""}${r.database?' <span class="badge">database</span>':""}</td>
 <td class="${st==="ok"?"":"err"}">${esc((r.summary||[])[0]||"")}</td><td><button class="sec" onclick="openRun('${esc(r.run)}')">Open</button></td></tr>`}
 return h+"</table></div></section>"}
 
@@ -85,16 +103,16 @@ if(p.kind==="choice")inp=`<select data-param="${p.name}">${p.choices.map(c=>`<op
 else if(p.kind==="check")inp=`<span><input type="checkbox" data-param="${p.name}" ${v?"checked":""}> yes</span>`;
 else inp=`<input type="${p.kind==="number"?"number":"text"}" step="any" data-param="${p.name}" value="${esc(v)}">`;
 h+=`<label class="f"><span>${esc(p.label)}</span>${inp}${p.help?`<small>${esc(p.help)}</small>`:""}</label>`}
-h+=`<div class="btns"><button id="run" onclick="go('${id}',false)">Run</button>${r.has_demo?`<button class="sec" onclick="go('${id}',true)">Try on demo data</button>`:""}
-${last?`<button class="sec" onclick="repeat('${esc(last.run)}','${id}')">Repeat last run</button>`:""}</div><p class="muted" style="font-size:12px;margin:0">* required. Your files are copied into a new run folder; the originals are not changed.</p></div><div class="result" id="result"></div>`;
+h+=`<div class="btns"><button id="run" onclick="go('${id}',false)">Run</button>${r.has_db&&S.source.connected?`<button class="sec" onclick="go('${id}',false,true)" title="${esc(S.source.describe)}">Run on database</button>`:""}${r.has_demo?`<button class="sec" onclick="go('${id}',true)">Try on demo data</button>`:""}
+${last?`<button class="sec" onclick="repeat('${esc(last.run)}','${id}')">Repeat last run</button>`:""}</div><p class="muted" style="font-size:12px;margin:0">* required${r.has_db&&S.source.connected?" (or Run on database: collar, survey and assay files you leave empty are read from the database)":""}. Your files are copied into a new run folder; the originals are not changed.</p></div><div class="result" id="result"></div>`;
 $("#main").innerHTML=h}
 
 function readB64(file){return new Promise((ok,bad)=>{const fr=new FileReader();fr.onload=()=>ok(fr.result.split(",")[1]);fr.onerror=bad;fr.readAsDataURL(file)})}
 function busy(on){document.querySelectorAll("#form button").forEach(b=>b.disabled=on);if(on)$("#result").innerHTML='<p class="muted">Running...</p>'}
-async function go(id,demo){const params={},files={};
+async function go(id,demo,db){const params={},files={};
 document.querySelectorAll("[data-param]").forEach(e=>params[e.dataset.param]=e.type==="checkbox"?e.checked:e.value);
 busy(true);try{for(const e of document.querySelectorAll("[data-file]"))if(e.files[0])files[e.dataset.file]={filename:e.files[0].name,b64:await readB64(e.files[0])};
-const res=await api("/api/run",{recipe:id,params,files,use_demo:demo});show(res)}catch(err){$("#result").innerHTML=`<p class="err">${esc(err)}</p>`}finally{busy(false)}}
+const res=await api("/api/run",{recipe:id,params,files,use_demo:demo,use_source:!!db});show(res)}catch(err){$("#result").innerHTML=`<p class="err">${esc(err)}</p>`}finally{busy(false)}}
 async function repeat(run,id){busy(true);try{show(await api("/api/run",{recipe:id,repeat_of:run}))}finally{busy(false)}}
 
 function show(res){S.lastResult=res;if(!res.ok&&!res.run){$("#result").innerHTML=`<div class="card"><div class="status failed">Not run</div><p class="err">${esc(res.error)}</p></div>`;return}
@@ -135,7 +153,7 @@ const x=x0+(mx-10)/sc,y=y0+(cv.height-10-my)/sc,b=d.benches[+$("#pb").value],ci=
 const r=b.blocks.find(r=>Math.abs(r[0]-x)<=d.dx/2&&Math.abs(r[1]-y)<=d.dy/2);
 $("#ptip").textContent=r?`x ${r[0]}, y ${r[1]} - probability ${r[4+ci]===null?"not estimated":Math.round(r[4+ci]*100)+"%"}, ${d.grade} ${r[3]??"-"}, ${Math.round(r[2])} t`:""}
 function resultHtml(res){const st=res.status==="ok"?"ok":"failed";const lv={};(res.issues||[]).forEach(i=>lv[i.level]=(lv[i.level]||0)+1);
-let h=`<div class="card"><div class="status ${st}">${st==="ok"?"Finished":"Failed"}${res.demo?' <span class="badge">demo data</span>':""}</div><ul>${(res.summary||[]).map(s=>`<li>${esc(s)}</li>`).join("")}</ul>`;
+let h=`<div class="card"><div class="status ${st}">${st==="ok"?"Finished":"Failed"}${res.demo?' <span class="badge">demo data</span>':""}${res.database?` <span class="badge">${esc(res.database)}</span>`:""}</div><ul>${(res.summary||[]).map(s=>`<li>${esc(s)}</li>`).join("")}</ul>`;
 if(Object.keys(lv).length)h+=`<div class="pills">${["error","warning","info"].filter(k=>lv[k]).map(k=>`<span class="pill ${k}">${lv[k]} ${k}${lv[k]>1?"s":""}</span>`).join("")}</div>`;
 if((res.issues||[]).length){const cols=["level","check","message"].concat(["row","hole_id","from_m","to_m","column"].filter(c=>res.issues.some(i=>i[c]!==null&&i[c]!==undefined)));
 h+=`<div class="scroll"><table><tr>${cols.map(c=>`<th>${c}</th>`).join("")}</tr>${res.issues.map(i=>`<tr>${cols.map(c=>`<td>${esc(i[c])}</td>`).join("")}</tr>`).join("")}</table></div>`;

@@ -1,0 +1,118 @@
+# Reading data straight from a database
+
+MineGeo can read the **collar**, **survey** and **interval** (sample and assay) tables straight from a database,
+instead of from CSV files. Four kinds of database are supported:
+
+| `kind` | Database | Opened with | Needs |
+|---|---|---|---|
+| `duckdb` | a DuckDB file (`.duckdb`) | DuckDB, read-only | `pip install minegeo[duckdb]` |
+| `sqlite` | a SQLite file (`.sqlite`, `.db`) | Python's sqlite3, read-only | nothing extra |
+| `access` | a Microsoft Access file (`.mdb`, `.accdb`) | the Access ODBC driver, read-only | `pip install minegeo[db]` and the "Microsoft Access Driver (*.mdb, *.accdb)" (64-bit with 64-bit Python) |
+| `odbc` | any ODBC database, e.g. SQL Server | pyodbc, read-only | `pip install minegeo[db]` and the database's ODBC driver |
+
+**MineGeo only reads.** Every connection is opened read-only, and every query must be a single `SELECT` (or
+`WITH ... SELECT`) statement. A query containing `INSERT`, `UPDATE`, `DELETE`, `DROP`, `CREATE`, `SELECT ... INTO`
+or a second statement is refused before it is sent.
+
+## The source file
+
+A source file (YAML) says which database to open and how its tables become MineGeo tables. Each table is either
+a database table (`from`, with an optional `where`) or a full `query`. `columns` maps MineGeo column names
+(left) to database column names (right). Database columns that you don't map are kept under their own names.
+`constants` adds the same value to every row. Values in `params` fill the `:name` placeholders, and you can
+change them for each run.
+
+```yaml
+name: Mine database (copy)
+database:
+  kind: duckdb
+  path: mine_copy.duckdb               # relative to this source file, or a full path
+params:
+  project: PRJ1
+tables:
+  collar:
+    from: holes
+    where: project = :project
+    columns: {hole_id: HoleID, x: East, y: North, z: RL, depth: MaxDepth, azimuth: Azimuth, dip: Dip}
+    constants: {crs: "EPSG:32633"}
+  survey:
+    from: surveys
+    where: project = :project
+    columns: {hole_id: HoleID, depth: Depth, azimuth: Azimuth, dip: Dip}
+  interval:
+    query: >
+      SELECT s.HoleID, s.DepthFrom, s.DepthTo, s.SampleID, a.Au, a.Cu
+      FROM samples s LEFT JOIN assays a ON a.SampleID = s.SampleID
+      WHERE s.project = :project
+    columns: {hole_id: HoleID, from_m: DepthFrom, to_m: DepthTo, sample_id: SampleID, Au_ppm: Au, Cu_pct: Cu}
+```
+
+Name the grade columns `<Element>_<unit>`, for example `Au_ppm`, `Au_gpt` or `Cu_pct` (see
+[data_contract.md](data_contract.md)), so that MineGeo knows their units.
+
+### The `database` block for each kind
+
+```yaml
+database: {kind: duckdb, path: C:/data/mine_copy.duckdb}
+database: {kind: sqlite, path: C:/data/mine.sqlite}
+database: {kind: access, path: C:/data/old_project.accdb}
+database:
+  kind: odbc
+  connection: "DRIVER={ODBC Driver 17 for SQL Server};SERVER=MYSERVER\\INSTANCE;DATABASE=MYDB;Trusted_Connection=yes"
+```
+
+For `access` and `odbc`, MineGeo puts table and column names in `[brackets]`. For `duckdb` and `sqlite` it uses
+`"quotes"`. Write `from`, `where` and `query` in the database's own SQL dialect, including a schema name where
+needed (`dbo.holes`).
+
+Keep passwords out of source files. Use Windows authentication (`Trusted_Connection=yes`) where you can. A source
+file that names a real database, its tables or its datasets belongs on your own computer, not in a public
+repository.
+
+## Using it
+
+**In the app.** On the home page, under **Database**, paste the path of the source file and press **Connect**.
+MineGeo reads every table once, shows the row counts and remembers the source. Every task that needs collar,
+survey or assay data then has a **Run on database** button. Any of those files that you leave empty are read from
+the database, and the copy used is saved in the run folder. The task **Read from a database** (stage A) saves
+the tables as CSV files and checks them against the data contract.
+
+**From the command line:**
+
+```bat
+minegeo db-read source.yaml --out from_db
+minegeo db-read source.yaml --table collar --set project=PRJ2 --out from_db_prj2
+```
+
+This writes `collar.csv`, `survey.csv`, `interval.csv` and `source_issues.csv`, and exits with code 3 when the
+data has errors.
+
+**From Python:**
+
+```python
+import sqlite3
+
+import pandas as pd
+from minegeo.database import read_source, source_from_dict
+
+con = sqlite3.connect("mine.sqlite")                       # a small example database
+pd.DataFrame({"HoleID": ["H1"], "East": [100.0], "North": [500.0], "RL": [50.0], "MaxDepth": [30.0]}).to_sql(
+    "holes", con, index=False)
+pd.DataFrame({"HoleID": ["H1", "H1"], "FromM": [0.0, 1.0], "ToM": [1.0, 2.0], "Au": [0.4, 2.1]}).to_sql(
+    "samples", con, index=False)
+con.commit()
+con.close()
+
+source = source_from_dict({
+    "database": {"kind": "sqlite", "path": "mine.sqlite"},
+    "tables": {
+        "collar": {"from": "holes", "columns": {"hole_id": "HoleID", "x": "East", "y": "North", "z": "RL",
+                                                "depth": "MaxDepth"}, "constants": {"crs": "EPSG:32633"}},
+        "interval": {"from": "samples", "columns": {"hole_id": "HoleID", "from_m": "FromM", "to_m": "ToM",
+                                                    "Au_ppm": "Au"}},
+    },
+})
+tables, issues = read_source(source)                       # MineGeo tables + the data-contract check
+assert tables["interval"]["Au_ppm"].tolist() == [0.4, 2.1]
+assert not (issues["level"] == "error").any()
+```

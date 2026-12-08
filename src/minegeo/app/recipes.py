@@ -62,6 +62,7 @@ class Recipe:
     def public(self) -> dict:
         return {"id": self.id, "stage": self.stage, "title": self.title, "description": self.description,
                 "planned": self.planned, "has_demo": any(f.demo for f in self.files) or self.id == "prod_template",
+                "has_db": any(f.demo in ("collar", "survey", "assay") for f in self.files),
                 "files": [f.__dict__ for f in self.files],
                 "params": [{**p.__dict__, "choices": list(p.choices)} for p in self.params]}
 
@@ -93,6 +94,20 @@ def run_validate(files, p, out: Path) -> RunResult:
     n_err = int((issues.level == "error").sum()) if len(issues) else 0
     return RunResult([f"{len(df)} rows checked against the {p['table']} table of the data contract",
                       f"{n_err} errors, {len(issues) - n_err} warnings / notes"], issues)
+
+
+def run_db_read(files, p, out: Path) -> RunResult:
+    from minegeo.database.source import read_source, write_source_tables
+
+    if not str(p.get("source") or "").strip():
+        raise ValueError("connect a database on the home page, or give the path of a source file (.yaml)")
+    values = _pairs(p.get("params") or "") if str(p.get("params") or "").strip() else None
+    tables, issues = read_source(str(p["source"]).strip().strip('"'), params=values)
+    write_source_tables(tables, issues, out)
+    n_err = int((issues.level == "error").sum()) if len(issues) else 0
+    lines = [f"{t}: {len(df)} rows -> {t}.csv" for t, df in tables.items()]
+    lines.append(f"Checked against the data contract: {n_err} errors, {len(issues) - n_err} warnings / notes")
+    return RunResult(lines, issues)
 
 
 def run_desurvey(files, p, out: Path) -> RunResult:
@@ -621,6 +636,15 @@ SURFACES = ".csv,.txt,.xyz,.asc,.dxf,.tif,.tiff"
 TABLE_CHOICES = ("collar", "survey", "interval", "block", "polygon")
 
 RECIPES: list[Recipe] = [
+    Recipe("db_read", "A", "Read from a database",
+           "Read collar, survey and assay intervals from a DuckDB, SQLite, Access or ODBC database (read-only) "
+           "through a source file, check them and save them as CSV files.",
+           (),
+           (Param("source", "Source file (.yaml)", "text", "",
+                  help="Leave empty to use the database connected on the home page."),
+            Param("params", "Query values (name=value, ...)", "text", "",
+                  help="For example dataset=PRJ1. Leave empty to use the values in the source file.")),
+           run_db_read),
     Recipe("validate", "A", "Check a data file",
            "Check a collar, survey, assay (interval), block or polygon file against the MineGeo data contract.",
            (FileInput("data", "Data file (CSV)", demo="assay"),

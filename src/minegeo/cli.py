@@ -128,6 +128,17 @@ def _db_export(a) -> int:
     return 3 if res.get("n_held") else 0
 
 
+def _db_read(a) -> int:
+    from minegeo.database import read_source, write_source_tables
+
+    tables, issues = read_source(a.source, a.table, _pairs(a.set, "=", "--set") if a.set else None)
+    paths = write_source_tables(tables, issues, a.out)
+    n_err = int((issues["level"] == "error").sum()) if len(issues) else 0
+    print("; ".join(f"{t} {len(df)} rows" for t, df in tables.items()) + f" -> {Path(a.out)}; "
+          f"{len(issues)} issues ({n_err} errors) in {paths['issues'].name}")
+    return 3 if n_err else 0
+
+
 def _db_template(a) -> int:
     from minegeo.database import load_profile, write_import_template
 
@@ -248,6 +259,15 @@ def build_parser() -> argparse.ArgumentParser:
     de.add_argument("--set", action="append", help="constant for this run, e.g. DataSet=PRJ1 (repeat)")
     de.add_argument("--out", required=True, help="output folder")
     de.set_defaults(func=_db_export)
+
+    dr = sub.add_parser("db-read", help="read collar, survey and intervals from a database (read-only; exit 3 on "
+                        "data errors)")
+    dr.add_argument("source", help="source file (YAML): database kind duckdb/sqlite/access/odbc and table mapping")
+    dr.add_argument("--table", action="append", choices=["collar", "survey", "interval"],
+                    help="table to read (repeat; default: all in the source file)")
+    dr.add_argument("--set", action="append", help="value for a :name in the queries, e.g. dataset=PRJ1 (repeat)")
+    dr.add_argument("--out", required=True, help="output folder")
+    dr.set_defaults(func=_db_read)
 
     dt_ = sub.add_parser("db-template", help="write Excel import templates from a profile")
     dt_.add_argument("--profile", required=True)

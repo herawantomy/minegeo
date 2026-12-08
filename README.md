@@ -11,7 +11,8 @@
 MineGeo covers the daily work of a mine geologist, from drillhole data to the month-end reconciliation, in plain,
 transparent Python:
 
-- **drillhole data:** validation, minimum-curvature desurvey and compositing
+- **drillhole data:** read straight from a DuckDB, SQLite, Access or ODBC database (read-only), or from CSV;
+  validation, minimum-curvature desurvey and compositing
 - **assay QA/QC:** CRMs, blanks and duplicates, with a pass/fail per batch
 - **block models:** variograms, ordinary kriging and inverse distance
 - **grade control:** ore/waste classification, metal equivalents and ore probability
@@ -122,6 +123,8 @@ minegeo db-export collar.csv --mapping collar_mapping.yaml --profile profile.yam
   (issue tables, exceptions, exit codes), precision, coordinate and missing-data rules, the main output tables
   and recommended parameter ranges; CI also builds an HTML reference of every function
 - [docs/EXAMPLES.md](docs/EXAMPLES.md): a runnable example for every Stable function
+- [docs/database_sources.md](docs/database_sources.md): read collar, survey and assays straight from a DuckDB,
+  SQLite, Access or ODBC database (read-only), in the app or with `minegeo db-read`
 - [docs/reconciliation.md](docs/reconciliation.md): stages, F1 / F2 / F3 / MCF definitions, default acceptance
   limits and a worked example
 - [docs/data_contract.md](docs/data_contract.md): columns, units and checks of every input table
@@ -159,6 +162,7 @@ minegeo validate collar.csv --table collar --out check_out
 minegeo validate assays.csv --table interval --collar collar.csv --out check_out
 minegeo composite assays.csv --length 2 --collar collar.csv --survey survey.csv --out comp_out
 minegeo recon stages.csv --grade Au=g/t --factor F1=gc_model/reserve_model --factor F2=mill/gc_model --out recon_out
+minegeo db-read source.yaml --out from_db
 minegeo db-profile --server MYSERVER\INSTANCE --database MYDB --table tblDHSamp --out profile.yaml
 minegeo db-template --profile profile.yaml --table tblDHSamp --exclude Load_Date --out templates_out
 minegeo db-check samples.csv --profile profile.yaml --table tblDHSamp --out check_out

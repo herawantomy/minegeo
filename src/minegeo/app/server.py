@@ -46,6 +46,8 @@ DEMO_MINE_FILES = {"collar": "data/resource_collar.csv", "survey": "data/resourc
                    "met_balance_recovery": "results/met_balance_recovery.csv",
                    "ore_polygons": "data/ore_polygons.csv", "mill_template": "data/demo_mill_feed.xlsx"}
 MAX_ISSUES_SHOWN = 300
+# recipe inputs that a connected database can fill: demo key -> source table
+SOURCE_TABLES = {"collar": "collar", "survey": "survey", "assay": "interval"}
 
 
 def default_runs_dir() -> Path:
@@ -59,6 +61,45 @@ class App:
         self.runs = Path(runs_dir) if runs_dir else default_runs_dir()
         self.runs.mkdir(parents=True, exist_ok=True)
         self.last_seen = time.time()
+        self.source_settings = self.runs / "_database.json"
+
+    # --- database source ----------------------------------------------------------------------------------------
+    def source_status(self) -> dict:
+        """The connected database source (saved in the runs folder), or ``{"connected": False}``."""
+        try:
+            cfg = json.loads(self.source_settings.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"connected": False}
+        return {"connected": True, **cfg}
+
+    def connect_source(self, path: str, params: dict | None = None) -> dict:
+        """Open a source file, read every table once to check it, and remember it for later runs."""
+        from minegeo.database.source import load_source, read_source
+
+        path = str(path or "").strip().strip('"')
+        if not path:
+            return {"ok": False, "error": "Please give the path of a source file (.yaml)."}
+        try:
+            src = load_source(path)
+            given = {k: v for k, v in (params or {}).items() if str(v).strip() != ""}
+            tables, issues = read_source(src, params=given)
+        except FileNotFoundError:
+            return {"ok": False, "error": f"Source file not found: {path}"}
+        except (ValueError, KeyError) as exc:
+            return {"ok": False, "error": f"Could not read the database: {exc}"}
+        except Exception as exc:   # noqa: BLE001 - a driver error is shown in plain words
+            return {"ok": False, "error": f"Could not open the database ({type(exc).__name__}: {exc})"}
+        cfg = {"path": str(Path(path).resolve()), "name": src.name, "kind": src.kind, "describe": src.describe(),
+               "params": {**src.params, **given}, "counts": {t: len(df) for t, df in tables.items()},
+               "n_errors": int((issues["level"] == "error").sum()) if len(issues) else 0,
+               "connected_at": dt.datetime.now().isoformat(timespec="seconds")}
+        self.source_settings.write_text(json.dumps(cfg, indent=2, default=str), encoding="utf-8")
+        return {"ok": True, **self.source_status()}
+
+    def disconnect_source(self) -> dict:
+        if self.source_settings.exists():
+            self.source_settings.unlink()
+        return {"ok": True, "connected": False}
 
     # --- runs ---------------------------------------------------------------------------------------------------
     def demo_file(self, key: str) -> Path | None:
@@ -75,11 +116,25 @@ class App:
         return None
 
     def run(self, recipe_id: str, params: dict, files: dict, use_demo: bool = False,
-            from_run: str | None = None) -> dict:
-        """Run a recipe; ``files`` maps input name -> {"filename", "b64"}; ``from_run`` repeats a past run."""
+            from_run: str | None = None, use_source: bool = False) -> dict:
+        """Run a recipe; ``files`` maps input name -> {"filename", "b64"}; ``from_run`` repeats a past run;
+        ``use_source`` fills collar, survey and interval inputs from the connected database."""
         if recipe_id not in BY_ID or BY_ID[recipe_id].run is None:
             return {"ok": False, "error": f"'{recipe_id}' is not available yet"}
         recipe = BY_ID[recipe_id]
+        source = self.source_status() if (use_source or recipe_id == "db_read") else {"connected": False}
+        if use_source and not source["connected"]:
+            return {"ok": False, "error": "No database is connected. Connect one on the home page first."}
+        db_tables: dict[str, pd.DataFrame] = {}
+        if use_source:
+            wanted = sorted({SOURCE_TABLES[f.demo] for f in recipe.files if f.demo in SOURCE_TABLES
+                             and not ((files or {}).get(f.name) or {}).get("b64")})
+            if wanted:
+                from minegeo.database.source import read_source
+                try:
+                    db_tables, _ = read_source(source["path"], wanted, source.get("params"))
+                except Exception as exc:   # noqa: BLE001 - shown in plain words, nothing written yet
+                    return {"ok": False, "error": f"Could not read the database: {exc}"}
         stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
         name = f"{stamp}_{recipe_id}"
         n = 1
@@ -90,7 +145,7 @@ class App:
         inputs = work / "inputs"
         inputs.mkdir(parents=True)
         paths: dict[str, Path | None] = {}
-        source = self.runs / from_run / "inputs" if from_run else None
+        from_dir = self.runs / from_run / "inputs" if from_run else None
         if from_run:
             old = json.loads((self.runs / from_run / "run.json").read_text(encoding="utf-8"))
             params = {**old.get("params", {}), **(params or {})}
@@ -101,10 +156,14 @@ class App:
                 target = inputs / f"{f.name}__{Path(item['filename']).name}"
                 target.write_bytes(base64.b64decode(item["b64"]))
                 paths[f.name] = target
-            elif source is not None:
-                found = sorted(source.glob(f"{f.name}__*"))
+            elif from_dir is not None:
+                found = sorted(from_dir.glob(f"{f.name}__*"))
                 if found:
                     paths[f.name] = Path(shutil.copy2(found[0], inputs / found[0].name))
+            elif use_source and f.demo in SOURCE_TABLES and SOURCE_TABLES[f.demo] in db_tables:
+                target = inputs / f"{f.name}__database_{SOURCE_TABLES[f.demo]}.csv"
+                db_tables[SOURCE_TABLES[f.demo]].to_csv(target, index=False)
+                paths[f.name] = target
             elif use_demo and f.demo and self.demo_file(f.demo) is not None:
                 src = self.demo_file(f.demo)
                 paths[f.name] = Path(shutil.copy2(src, inputs / f"{f.name}__{src.name}"))
@@ -120,6 +179,10 @@ class App:
         if use_demo:
             merged.update(recipe.demo_params)
         merged.update({k: v for k, v in (params or {}).items() if v is not None})
+        if recipe_id == "db_read" and not str(merged.get("source") or "").strip() and source["connected"]:
+            merged["source"] = source["path"]
+            if not str(merged.get("params") or "").strip():
+                merged["params"] = ", ".join(f"{k}={v}" for k, v in (source.get("params") or {}).items())
         for p in recipe.params:
             if p.kind == "number":
                 try:
@@ -131,7 +194,8 @@ class App:
                 merged[p.name] = merged[p.name] in (True, "true", "on", 1, "1")
         meta = {"run": name, "recipe": recipe_id, "title": recipe.title, "minegeo": __version__,
                 "params": merged, "inputs": {k: (v.name if v else None) for k, v in paths.items()},
-                "demo": use_demo, "repeat_of": from_run, "started": dt.datetime.now().isoformat(timespec="seconds")}
+                "demo": use_demo, "repeat_of": from_run, "started": dt.datetime.now().isoformat(timespec="seconds"),
+                "database": source.get("describe") if use_source else None}
         log = []
         try:
             res = recipe.run(paths, merged, work)
@@ -217,6 +281,8 @@ def make_handler(app: App):
                                    "recipes": [r.public() for r in RECIPES]})
             if u.path == "/api/runs":
                 return self._json(app.list_runs())
+            if u.path == "/api/source":
+                return self._json(app.source_status())
             if u.path.startswith("/files/"):
                 parts = [unquote(x) for x in u.path.split("/")[2:]]
                 p = app.file_path(parts[0], "/".join(parts[1:])) if len(parts) >= 2 else None
@@ -238,7 +304,12 @@ def make_handler(app: App):
                 return self._json({"ok": False, "error": "the request could not be read"}, HTTPStatus.BAD_REQUEST)
             if u.path == "/api/run":
                 return self._json(app.run(body.get("recipe", ""), body.get("params") or {}, body.get("files") or {},
-                                          bool(body.get("use_demo")), body.get("repeat_of")))
+                                          bool(body.get("use_demo")), body.get("repeat_of"),
+                                          bool(body.get("use_source"))))
+            if u.path == "/api/source":
+                return self._json(app.connect_source(body.get("path", ""), body.get("params") or {}))
+            if u.path == "/api/source/clear":
+                return self._json(app.disconnect_source())
             return self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
     return Handler

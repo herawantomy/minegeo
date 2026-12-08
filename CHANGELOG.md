@@ -24,6 +24,7 @@ release may change. Each entry lists **Upgrade notes** when existing scripts nee
 - Optional extra `duckdb` (`pip install minegeo[duckdb]`).
 - The offline installer includes the database extras (duckdb and pyodbc), so the app can connect to DuckDB,
   Access and ODBC databases without internet.
+- Running the offline setup again always refreshes MineGeo itself, also when the version number is the same.
 
 ## 1.0.0 - 2026-12-08
 

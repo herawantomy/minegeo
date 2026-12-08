@@ -63,7 +63,7 @@ jobs:
           python-version: "3.13"
       - run: pip install . pdoc
       - run: pdoc minegeo -o api-reference --docformat google
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: api-reference
           path: api-reference/
@@ -87,7 +87,7 @@ jobs:
         run: pytest --cov=minegeo --cov-branch --cov-report=term-missing --cov-report=xml --cov-fail-under=89
       - name: Keep the coverage report
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: coverage.xml
@@ -136,7 +136,7 @@ jobs:
           Set-Location $trial
           & $py -m pytest -q tests/test_docs_examples.py tests/test_api_examples.py tests/test_validation.py tests/test_cli.py
           if ($LASTEXITCODE) { exit 1 }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/

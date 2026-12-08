@@ -1,0 +1,271 @@
+"""MineGeo local app: a small web service on this computer (127.0.0.1) serving the page and running recipes.
+
+Nothing leaves the computer: no internet calls, no tracking. Each run gets its own folder under the runs folder
+with the uploaded inputs, the settings (``run.json``), every output, ``issues.csv`` and ``log.txt``. A run is
+written as ``<name>.partial`` and renamed when it finishes, so a half-written run is never mistaken for a result
+(failed runs end in ``_failed``). The service stops by itself when no page has asked anything for
+``idle_minutes``.
+"""
+
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import json
+import os
+import shutil
+import threading
+import time
+import traceback
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+import pandas as pd
+
+from minegeo import __version__
+from minegeo.app.recipes import BY_ID, RECIPES, STAGES
+
+DEFAULT_PORT = 8560
+DEMO_FILES = {"collar": "demo_collar.csv", "survey": "demo_survey.csv", "assay": "demo_assay.csv",
+              "qaqc_assays": "demo_qaqc_assays.csv", "qaqc_certificates": "demo_qaqc_certificates.csv"}
+# the full demo mine: from the source folder (examples/demo_mine), or where the installer put it (MINEGEO_DEMO)
+DEMO_MINE = next((p for p in (Path(__file__).resolve().parents[3] / "examples" / "demo_mine",
+                              Path(os.environ.get("MINEGEO_DEMO", "")) if os.environ.get("MINEGEO_DEMO") else None)
+                  if p is not None and (p / "data").exists()), Path("__no_demo_mine__"))
+DEMO_MINE_FILES = {"collar": "data/resource_collar.csv", "survey": "data/resource_survey.csv",
+                   "assay": "data/resource_assay.csv", "stockpile_template": "data/demo_stockpile.xlsx",
+                   "recon_stages": "results/recon_stages.csv", "composites": "results/resource_composites.csv",
+                   "blocks": "data/bm_resource.csv", "gc_blocks": "data/bm_gc.csv",
+                   "surface_before": "data/op_survey_week0.csv", "surface_after": "data/op_survey_week1.csv",
+                   "gc_composites": "results/gc_composites.csv", "recon_factors": "results/recon_factors.csv",
+                   "stockpile_ledger": "results/stockpile_ledger.csv",
+                   "met_balance_recovery": "results/met_balance_recovery.csv",
+                   "ore_polygons": "data/ore_polygons.csv", "mill_template": "data/demo_mill_feed.xlsx"}
+MAX_ISSUES_SHOWN = 300
+
+
+def default_runs_dir() -> Path:
+    return Path.home() / "MineGeo" / "runs"
+
+
+class App:
+    """State of one running service: where runs go and when the last request came."""
+
+    def __init__(self, runs_dir: str | Path | None = None):
+        self.runs = Path(runs_dir) if runs_dir else default_runs_dir()
+        self.runs.mkdir(parents=True, exist_ok=True)
+        self.last_seen = time.time()
+
+    # --- runs ---------------------------------------------------------------------------------------------------
+    def demo_file(self, key: str) -> Path | None:
+        """Demo input for ``key``: from the demo mine when present, else from the small built-in demo deposit."""
+        if key in DEMO_MINE_FILES and (DEMO_MINE / DEMO_MINE_FILES[key]).exists():
+            return DEMO_MINE / DEMO_MINE_FILES[key]
+        if key in DEMO_FILES:
+            from minegeo.toolkit import write_demo
+
+            folder = self.runs / "_demo_data"
+            if not all((folder / f).exists() for f in DEMO_FILES.values()):
+                write_demo(folder)
+            return folder / DEMO_FILES[key]
+        return None
+
+    def run(self, recipe_id: str, params: dict, files: dict, use_demo: bool = False,
+            from_run: str | None = None) -> dict:
+        """Run a recipe; ``files`` maps input name -> {"filename", "b64"}; ``from_run`` repeats a past run."""
+        if recipe_id not in BY_ID or BY_ID[recipe_id].run is None:
+            return {"ok": False, "error": f"'{recipe_id}' is not available yet"}
+        recipe = BY_ID[recipe_id]
+        stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+        name = f"{stamp}_{recipe_id}"
+        n = 1
+        while (self.runs / name).exists() or (self.runs / f"{name}.partial").exists():
+            n += 1
+            name = f"{stamp}_{recipe_id}_{n}"
+        work = self.runs / f"{name}.partial"
+        inputs = work / "inputs"
+        inputs.mkdir(parents=True)
+        paths: dict[str, Path | None] = {}
+        source = self.runs / from_run / "inputs" if from_run else None
+        if from_run:
+            old = json.loads((self.runs / from_run / "run.json").read_text(encoding="utf-8"))
+            params = {**old.get("params", {}), **(params or {})}
+        for f in recipe.files:
+            paths[f.name] = None
+            item = (files or {}).get(f.name)
+            if item and item.get("b64"):
+                target = inputs / f"{f.name}__{Path(item['filename']).name}"
+                target.write_bytes(base64.b64decode(item["b64"]))
+                paths[f.name] = target
+            elif source is not None:
+                found = sorted(source.glob(f"{f.name}__*"))
+                if found:
+                    paths[f.name] = Path(shutil.copy2(found[0], inputs / found[0].name))
+            elif use_demo and f.demo and self.demo_file(f.demo) is not None:
+                src = self.demo_file(f.demo)
+                paths[f.name] = Path(shutil.copy2(src, inputs / f"{f.name}__{src.name}"))
+            if f.required and paths[f.name] is None:
+                shutil.rmtree(work, ignore_errors=True)
+                if use_demo and f.demo:
+                    return {"ok": False, "error": (
+                        f"The demo data for '{f.label}' is not installed. Choose your own file, or set the "
+                        "MINEGEO_DEMO environment variable to the examples/demo_mine folder of the MineGeo "
+                        "source (the offline installer does this for you).")}
+                return {"ok": False, "error": f"Please choose a file for: {f.label}"}
+        merged = {p.name: p.default for p in recipe.params}
+        if use_demo:
+            merged.update(recipe.demo_params)
+        merged.update({k: v for k, v in (params or {}).items() if v is not None})
+        for p in recipe.params:
+            if p.kind == "number":
+                try:
+                    merged[p.name] = float(merged[p.name])
+                except (TypeError, ValueError):
+                    shutil.rmtree(work, ignore_errors=True)
+                    return {"ok": False, "error": f"'{p.label}' must be a number"}
+            if p.kind == "check":
+                merged[p.name] = merged[p.name] in (True, "true", "on", 1, "1")
+        meta = {"run": name, "recipe": recipe_id, "title": recipe.title, "minegeo": __version__,
+                "params": merged, "inputs": {k: (v.name if v else None) for k, v in paths.items()},
+                "demo": use_demo, "repeat_of": from_run, "started": dt.datetime.now().isoformat(timespec="seconds")}
+        log = []
+        try:
+            res = recipe.run(paths, merged, work)
+            status, summary, issues = "ok", res.summary, res.issues
+        except (ValueError, KeyError) as exc:
+            status, summary, issues = "failed", [f"MineGeo could not run this: {exc}"], pd.DataFrame()
+            log.append(traceback.format_exc())
+        except Exception as exc:   # noqa: BLE001 - every failure is reported in plain words and logged in full
+            status, summary = "failed", [f"Something went wrong ({type(exc).__name__}: {exc}). Details are in log.txt."]
+            issues = pd.DataFrame()
+            log.append(traceback.format_exc())
+        issues = issues if isinstance(issues, pd.DataFrame) else pd.DataFrame()
+        issues.to_csv(work / "issues.csv", index=False)
+        meta.update(status=status, summary=summary, finished=dt.datetime.now().isoformat(timespec="seconds"),
+                    n_issues=len(issues),
+                    n_errors=int((issues["level"] == "error").sum()) if "level" in issues.columns else 0)
+        (work / "log.txt").write_text("\n".join(summary + log) + "\n", encoding="utf-8")
+        (work / "run.json").write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
+        final = self.runs / (name if status == "ok" else f"{name}_failed")
+        work.rename(final)
+        meta["run"] = final.name
+        (final / "run.json").write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
+        meta["files"] = sorted(p.name for p in final.iterdir() if p.is_file() and p.name != "run.json")
+        meta["issues"] = json.loads(issues.head(MAX_ISSUES_SHOWN).to_json(orient="records", default_handler=str)) \
+            if len(issues) else []
+        meta["ok"] = status == "ok"
+        meta["folder"] = str(final)
+        return meta
+
+    def list_runs(self, limit: int = 30) -> list[dict]:
+        out = []
+        for d in sorted((p for p in self.runs.iterdir() if p.is_dir() and not p.name.startswith("_")
+                         and not p.name.endswith(".partial")), reverse=True)[:limit]:
+            try:
+                meta = json.loads((d / "run.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            meta["files"] = sorted(p.name for p in d.iterdir() if p.is_file() and p.name != "run.json")
+            out.append(meta)
+        return out
+
+    def file_path(self, run: str, name: str) -> Path | None:
+        p = (self.runs / run / name).resolve()
+        try:
+            p.relative_to(self.runs.resolve())
+        except ValueError:
+            return None
+        return p if p.is_file() else None
+
+
+def _page() -> bytes:
+    return resources.files("minegeo.app").joinpath("static/index.html").read_bytes()
+
+
+def make_handler(app: App):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):          # quiet console
+            pass
+
+        def _send(self, body: bytes, ctype: str, status=HTTPStatus.OK, extra: dict | None = None):
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, obj, status=HTTPStatus.OK):
+            self._send(json.dumps(obj, default=str).encode("utf-8"), "application/json", status)
+
+        def do_GET(self):
+            app.last_seen = time.time()
+            u = urlparse(self.path)
+            if u.path in ("/", "/index.html"):
+                return self._send(_page(), "text/html; charset=utf-8")
+            if u.path == "/api/ping":
+                return self._json({"ok": True})
+            if u.path == "/api/recipes":
+                return self._json({"version": __version__, "runs_folder": str(app.runs),
+                                   "stages": {k: {"title": t, "subtitle": s} for k, (t, s) in STAGES.items()},
+                                   "recipes": [r.public() for r in RECIPES]})
+            if u.path == "/api/runs":
+                return self._json(app.list_runs())
+            if u.path.startswith("/files/"):
+                parts = [unquote(x) for x in u.path.split("/")[2:]]
+                p = app.file_path(parts[0], "/".join(parts[1:])) if len(parts) >= 2 else None
+                if p is None:
+                    return self._json({"error": "file not found"}, HTTPStatus.NOT_FOUND)
+                disp = "inline" if parse_qs(u.query).get("view") else "attachment"
+                ctype = "text/csv" if p.suffix == ".csv" else (
+                    "text/plain; charset=utf-8" if p.suffix in (".txt", ".md", ".json") else "application/octet-stream")
+                return self._send(p.read_bytes(), ctype, extra={"Content-Disposition": f'{disp}; filename="{p.name}"'})
+            return self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+
+        def do_POST(self):
+            app.last_seen = time.time()
+            u = urlparse(self.path)
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                return self._json({"ok": False, "error": "the request could not be read"}, HTTPStatus.BAD_REQUEST)
+            if u.path == "/api/run":
+                return self._json(app.run(body.get("recipe", ""), body.get("params") or {}, body.get("files") or {},
+                                          bool(body.get("use_demo")), body.get("repeat_of")))
+            return self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+
+    return Handler
+
+
+def serve(port: int = DEFAULT_PORT, runs_dir: str | Path | None = None, open_browser: bool = True,
+          idle_minutes: float = 30.0) -> None:
+    """Start the app and block until it is idle for ``idle_minutes`` (or Ctrl+C)."""
+    app = App(runs_dir)
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+    print(f"MineGeo {__version__} running at {url}  (runs folder: {app.runs})")
+    print(f"It stops by itself {idle_minutes:g} minutes after the last page is closed. Ctrl+C stops it now.")
+
+    def watchdog():
+        while True:
+            time.sleep(15)
+            if time.time() - app.last_seen > idle_minutes * 60:
+                httpd.shutdown()
+                return
+
+    threading.Thread(target=watchdog, daemon=True).start()
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MineGeo</title>
+<style>
+:root{--bg:#f6f5f1;--card:#ffffff;--ink:#1f1e1b;--muted:#6b6963;--line:#dcd9d0;--accent:#0f6e56;--accent-ink:#ffffff;
+--err:#a32d2d;--err-bg:#fcebeb;--warn:#854f0b;--warn-bg:#faeeda;--ok:#3b6d11;--ok-bg:#eaf3de;--info:#185fa5;--info-bg:#e6f1fb}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1b19;--card:#262624;--ink:#ecebe6;--muted:#a3a19a;--line:#3a3936;
+--accent:#5dcaa5;--accent-ink:#04342c;--err:#f09595;--err-bg:#3a1f1f;--warn:#efb35a;--warn-bg:#3a2e1a;--ok:#97c459;
+--ok-bg:#24301a;--info:#85b7eb;--info-bg:#1a2a3a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:baseline;gap:12px;padding:14px 24px;border-bottom:1px solid var(--line);background:var(--card)}
+header h1{font-size:20px;margin:0;font-weight:600;cursor:pointer}header .v{color:var(--muted);font-size:13px}
+header .runs{margin-left:auto;color:var(--muted);font-size:12px}
+main{max-width:1100px;margin:0 auto;padding:20px 24px 60px}
+.crumb{color:var(--muted);font-size:13px;margin-bottom:12px}.crumb a{color:var(--accent);cursor:pointer;text-decoration:none}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+.tile,.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.tile{cursor:pointer;transition:border-color .15s}.tile:hover{border-color:var(--accent)}
+.tile .letter{display:inline-block;width:30px;height:30px;border-radius:8px;background:var(--accent);color:var(--accent-ink);
+text-align:center;line-height:30px;font-weight:600;margin-bottom:8px}.tile h3{margin:0 0 4px;font-size:16px}
+.tile p,.card p{margin:0;color:var(--muted);font-size:13px}.tile .n{margin-top:10px;font-size:12px;color:var(--muted)}
+.list{display:grid;gap:10px}.card.recipe{cursor:pointer}.card.recipe:hover{border-color:var(--accent)}
+.card.planned{opacity:.6;cursor:default}.badge{font-size:11px;padding:2px 8px;border-radius:10px;background:var(--line);color:var(--muted);margin-left:8px}
+h2{font-size:18px;margin:6px 0 4px}.form{display:grid;gap:14px;margin-top:14px}
+label.f{display:grid;gap:4px;font-size:14px}label.f small{color:var(--muted)}
+input[type=text],input[type=number],select{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);max-width:420px}
+input[type=file]{font:inherit;color:var(--muted)}.req{color:var(--err)}
+.btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+button{font:inherit;padding:8px 16px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);cursor:pointer}
+button.sec{background:transparent;color:var(--accent)}button:disabled{opacity:.5;cursor:wait}
+.result{margin-top:18px}.status{font-weight:600;margin-bottom:6px}.status.ok{color:var(--ok)}.status.failed{color:var(--err)}
+.result ul{margin:6px 0 10px 18px;padding:0}.pills{display:flex;gap:8px;margin:8px 0}
+.pill{font-size:12px;padding:2px 10px;border-radius:10px}.pill.error{background:var(--err-bg);color:var(--err)}
+.pill.warning{background:var(--warn-bg);color:var(--warn)}.pill.info{background:var(--info-bg);color:var(--info)}
+table{border-collapse:collapse;width:100%;font-size:13px;margin-top:6px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500}.files a{display:inline-block;margin:2px 10px 2px 0;color:var(--accent)}
+.scroll{max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.runs-list td button{padding:3px 10px;font-size:12px}.muted{color:var(--muted)}.err{color:var(--err)}
+section{margin-top:26px}
+.ctl{display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:14px}.ctl .grow{flex:1;display:flex;gap:8px;align-items:center;min-width:240px}
+.ctl input[type=range]{flex:1}canvas{width:100%;max-width:720px;border:1px solid var(--line);border-radius:8px;margin-top:10px;background:var(--bg)}
+.legend{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted);margin:4px 0}.sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-left:8px}
+</style>
+</head>
+<body>
+<header><h1 onclick="home()">MineGeo</h1><span class="v" id="ver"></span><span class="runs" id="runsdir"></span></header>
+<main id="main"><p class="muted">Loading...</p></main>
+<script>
+const S={recipes:[],stages:{},runs:[]};
+const $=s=>document.querySelector(s);
+const esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function api(p,b){const r=await fetch(p,b?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}:{});return r.json()}
+async function load(){const d=await api("/api/recipes");S.recipes=d.recipes;S.stages=d.stages;
+$("#ver").textContent="v"+d.version+" - works offline, data stays on this computer";$("#runsdir").textContent="Runs folder: "+d.runs_folder;
+S.runs=await api("/api/runs");home()}
+setInterval(()=>fetch("/api/ping").catch(()=>{}),60000);
+
+function home(){const m=$("#main");let h='<div class="tiles">';
+for(const[k,s]of Object.entries(S.stages)){const rs=S.recipes.filter(r=>r.stage===k),live=rs.filter(r=>!r.planned).length;
+h+=`<div class="tile" onclick="stage('${k}')"><div class="letter">${k}</div><h3>${esc(s.title)}</h3><p>${esc(s.subtitle)}</p>
+<div class="n">${live} ready${rs.length>live?`, ${rs.length-live} coming`:""}</div></div>`}
+h+='</div>'+runsHtml(S.runs,"Recent runs");m.innerHTML=h}
+
+function runsHtml(runs,title){if(!runs.length)return`<section><h2>${title}</h2><p class="muted">No runs yet. Pick a stage above; every recipe can try the demo data first.</p></section>`;
+let h=`<section><h2>${title}</h2><div class="card scroll"><table class="runs-list"><tr><th>When</th><th>Task</th><th>Result</th><th></th></tr>`;
+for(const r of runs.slice(0,15)){const st=r.status==="ok"?"ok":"failed";
+h+=`<tr><td>${esc((r.started||"").replace("T"," "))}</td><td>${esc(r.title||r.recipe)}${r.demo?' <span class="badge">demo</span>':""}</td>
+<td class="${st==="ok"?"":"err"}">${esc((r.summary||[])[0]||"")}</td><td><button class="sec" onclick="openRun('${esc(r.run)}')">Open</button></td></tr>`}
+return h+"</table></div></section>"}
+
+function stage(k){const s=S.stages[k];let h=`<div class="crumb"><a onclick="home()">Home</a> / ${esc(s.title)}</div><h2>${k} - ${esc(s.title)}</h2><p class="muted">${esc(s.subtitle)}</p><div class="list" style="margin-top:14px">`;
+for(const r of S.recipes.filter(r=>r.stage===k)){h+=r.planned?`<div class="card planned"><b>${esc(r.title)}</b><span class="badge">coming in ${esc(r.planned)}</span><p>${esc(r.description)}</p></div>`
+:`<div class="card recipe" onclick="recipe('${r.id}')"><b>${esc(r.title)}</b><p>${esc(r.description)}</p></div>`}
+$("#main").innerHTML=h+"</div>"}
+
+function recipe(id,prefill){const r=S.recipes.find(x=>x.id===id),s=S.stages[r.stage];const last=S.runs.find(x=>x.recipe===id&&x.status==="ok");
+const pv=prefill||{};let h=`<div class="crumb"><a onclick="home()">Home</a> / <a onclick="stage('${r.stage}')">${esc(s.title)}</a> / ${esc(r.title)}</div>
+<h2>${esc(r.title)}</h2><p class="muted">${esc(r.description)}</p><div class="card form" id="form">`;
+for(const f of r.files)h+=`<label class="f"><span>${esc(f.label)}${f.required?' <span class="req">*</span>':""}</span><input type="file" data-file="${f.name}" accept="${esc(f.accept)}"></label>`;
+for(const p of r.params){const v=pv[p.name]??p.default;let inp;
+if(p.kind==="choice")inp=`<select data-param="${p.name}">${p.choices.map(c=>`<option ${c==v?"selected":""}>${esc(c)}</option>`).join("")}</select>`;
+else if(p.kind==="check")inp=`<span><input type="checkbox" data-param="${p.name}" ${v?"checked":""}> yes</span>`;
+else inp=`<input type="${p.kind==="number"?"number":"text"}" step="any" data-param="${p.name}" value="${esc(v)}">`;
+h+=`<label class="f"><span>${esc(p.label)}</span>${inp}${p.help?`<small>${esc(p.help)}</small>`:""}</label>`}
+h+=`<div class="btns"><button id="run" onclick="go('${id}',false)">Run</button>${r.has_demo?`<button class="sec" onclick="go('${id}',true)">Try on demo data</button>`:""}
+${last?`<button class="sec" onclick="repeat('${esc(last.run)}','${id}')">Repeat last run</button>`:""}</div><p class="muted" style="font-size:12px;margin:0">* required. Your files are copied into a new run folder; the originals are not changed.</p></div><div class="result" id="result"></div>`;
+$("#main").innerHTML=h}
+
+function readB64(file){return new Promise((ok,bad)=>{const fr=new FileReader();fr.onload=()=>ok(fr.result.split(",")[1]);fr.onerror=bad;fr.readAsDataURL(file)})}
+function busy(on){document.querySelectorAll("#form button").forEach(b=>b.disabled=on);if(on)$("#result").innerHTML='<p class="muted">Running...</p>'}
+async function go(id,demo){const params={},files={};
+document.querySelectorAll("[data-param]").forEach(e=>params[e.dataset.param]=e.type==="checkbox"?e.checked:e.value);
+busy(true);try{for(const e of document.querySelectorAll("[data-file]"))if(e.files[0])files[e.dataset.file]={filename:e.files[0].name,b64:await readB64(e.files[0])};
+const res=await api("/api/run",{recipe:id,params,files,use_demo:demo});show(res)}catch(err){$("#result").innerHTML=`<p class="err">${esc(err)}</p>`}finally{busy(false)}}
+async function repeat(run,id){busy(true);try{show(await api("/api/run",{recipe:id,repeat_of:run}))}finally{busy(false)}}
+
+function show(res){S.lastResult=res;if(!res.ok&&!res.run){$("#result").innerHTML=`<div class="card"><div class="status failed">Not run</div><p class="err">${esc(res.error)}</p></div>`;return}
+api("/api/runs").then(r=>S.runs=r);$("#result").innerHTML=resultHtml(res);initProb()}
+
+const P={};
+async function initProb(){const box=$("#prob");if(!box)return;
+try{P.d=await (await fetch(`/files/${encodeURIComponent(box.dataset.run)}/probability.json?view=1`)).json()}catch(e){box.innerHTML='<p class="err">The bench plan could not be loaded.</p>';return}
+const d=P.d;let x0=1e18,x1=-1e18,y0=1e18,y1=-1e18;for(const b of d.benches)for(const r of b.blocks){x0=Math.min(x0,r[0]);x1=Math.max(x1,r[0]);y0=Math.min(y0,r[1]);y1=Math.max(y1,r[1])}
+P.ext=[x0-d.dx/2,x1+d.dx/2,y0-d.dy/2,y1+d.dy/2];
+const ci=Math.max(0,d.cutoffs.indexOf(Number(document.querySelector('[data-param="cutoff"]')?.value)));
+const rq=Math.round(Number(document.querySelector('[data-param="required"]')?.value||0.7)*100);
+box.innerHTML=`<h3 style="margin:14px 0 6px">Bench plan</h3><div class="ctl">
+<label>Bench <select id="pb">${d.benches.map((b,i)=>`<option value="${i}">${b.z}</option>`).join("")}</select></label>
+<label>Cut-off ${esc(d.grade)} <select id="pc">${d.cutoffs.map((c,i)=>`<option value="${i}" ${i===ci?"selected":""}>${c}</option>`).join("")}</select></label>
+<label class="grow">Required probability <input id="pq" type="range" min="50" max="95" step="5" value="${rq}"><b id="pqv">${rq}%</b></label></div>
+<canvas id="pcv" width="720" height="420"></canvas><div id="ptip" class="muted" style="font-size:12px;min-height:18px"></div>
+<div class="legend"><span class="sw" style="background:var(--ok)"></span>Ore <span class="sw" style="background:var(--warn)"></span>Uncertain <span class="sw" style="background:var(--muted)"></span>Waste <span class="sw" style="background:transparent;border:1px solid var(--line)"></span>Not estimated</div>
+<table id="ptab"></table>`;
+["pb","pc","pq"].forEach(id=>$("#"+id).addEventListener("input",drawProb));
+$("#pcv").addEventListener("mousemove",tipProb);drawProb()}
+
+function cls(p,q){return p===null?"none":p>=q?"ore":p<=1-q?"waste":"unc"}
+function drawProb(){const d=P.d,cv=$("#pcv"),ctx=cv.getContext("2d"),b=d.benches[+$("#pb").value],ci=+$("#pc").value,q=+$("#pq").value/100;
+$("#pqv").textContent=Math.round(q*100)+"%";const cs=getComputedStyle(document.documentElement);
+const col={ore:cs.getPropertyValue("--ok"),unc:cs.getPropertyValue("--warn"),waste:cs.getPropertyValue("--muted"),none:cs.getPropertyValue("--line")};
+const [x0,x1,y0,y1]=P.ext,sc=Math.min((cv.width-20)/(x1-x0),(cv.height-20)/(y1-y0));P.sc=sc;
+ctx.clearRect(0,0,cv.width,cv.height);const tot={ore:[0,0,0],unc:[0,0,0],waste:[0,0,0],none:[0,0,0]};
+for(const r of b.blocks){const p=r[4+ci],k=cls(p,q);const px=10+(r[0]-d.dx/2-x0)*sc,py=cv.height-10-(r[1]+d.dy/2-y0)*sc;
+if(k==="none"){ctx.strokeStyle=col.none;ctx.strokeRect(px,py,d.dx*sc,d.dy*sc)}else{ctx.fillStyle=col[k];ctx.fillRect(px,py,d.dx*sc-0.5,d.dy*sc-0.5)}
+tot[k][0]++;tot[k][1]+=r[2];if(r[3]!==null)tot[k][2]+=r[2]*r[3]}
+const nm={ore:"Ore",unc:"Uncertain",waste:"Waste",none:"Not estimated"};
+$("#ptab").innerHTML=`<tr><th>Class (bench ${b.z})</th><th>Blocks</th><th>Tonnes</th><th>${esc(d.grade)} (model)</th></tr>`+
+Object.keys(nm).filter(k=>tot[k][0]).map(k=>`<tr><td>${nm[k]}</td><td>${tot[k][0]}</td><td>${Math.round(tot[k][1]).toLocaleString()}</td><td>${tot[k][1]?(tot[k][2]/tot[k][1]).toFixed(2):""}</td></tr>`).join("")}
+function tipProb(e){const d=P.d,cv=$("#pcv"),rect=cv.getBoundingClientRect(),[x0,,y0]=P.ext,sc=P.sc;
+const mx=(e.clientX-rect.left)*cv.width/rect.width,my=(e.clientY-rect.top)*cv.height/rect.height;
+const x=x0+(mx-10)/sc,y=y0+(cv.height-10-my)/sc,b=d.benches[+$("#pb").value],ci=+$("#pc").value;
+const r=b.blocks.find(r=>Math.abs(r[0]-x)<=d.dx/2&&Math.abs(r[1]-y)<=d.dy/2);
+$("#ptip").textContent=r?`x ${r[0]}, y ${r[1]} - probability ${r[4+ci]===null?"not estimated":Math.round(r[4+ci]*100)+"%"}, ${d.grade} ${r[3]??"-"}, ${Math.round(r[2])} t`:""}
+function resultHtml(res){const st=res.status==="ok"?"ok":"failed";const lv={};(res.issues||[]).forEach(i=>lv[i.level]=(lv[i.level]||0)+1);
+let h=`<div class="card"><div class="status ${st}">${st==="ok"?"Finished":"Failed"}${res.demo?' <span class="badge">demo data</span>':""}</div><ul>${(res.summary||[]).map(s=>`<li>${esc(s)}</li>`).join("")}</ul>`;
+if(Object.keys(lv).length)h+=`<div class="pills">${["error","warning","info"].filter(k=>lv[k]).map(k=>`<span class="pill ${k}">${lv[k]} ${k}${lv[k]>1?"s":""}</span>`).join("")}</div>`;
+if((res.issues||[]).length){const cols=["level","check","message"].concat(["row","hole_id","from_m","to_m","column"].filter(c=>res.issues.some(i=>i[c]!==null&&i[c]!==undefined)));
+h+=`<div class="scroll"><table><tr>${cols.map(c=>`<th>${c}</th>`).join("")}</tr>${res.issues.map(i=>`<tr>${cols.map(c=>`<td>${esc(i[c])}</td>`).join("")}</tr>`).join("")}</table></div>`;
+if(res.n_issues>res.issues.length)h+=`<p class="muted">Showing the first ${res.issues.length} of ${res.n_issues}; all are in issues.csv.</p>`}
+if((res.files||[]).includes("probability.json"))h+=`<div id="prob" class="prob" data-run="${esc(res.run)}"><p class="muted">Loading the bench plan...</p></div>`;
+h+=`<p class="files"><b>Files:</b> ${(res.files||[]).map(f=>`<a href="/files/${encodeURIComponent(res.run)}/${encodeURIComponent(f)}">${esc(f)}</a>`).join("")}</p>
+<p class="muted" style="font-size:12px">Run folder: ${esc(res.folder||res.run)}</p></div>`;return h}
+
+async function openRun(run){const r=(await api("/api/runs")).find(x=>x.run===run);if(!r)return;
+const rec=S.recipes.find(x=>x.id===r.recipe);recipe(r.recipe,r.params);$("#result").innerHTML=resultHtml({...r,ok:r.status==="ok",issues:[],folder:r.run});}
+load();
+</script>
+</body>
+</html>

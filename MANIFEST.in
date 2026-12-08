@@ -1,0 +1,9 @@
+# Source archive: everything needed to check the package and re-run the validation, nothing private.
+include CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md RELEASING.md
+graft docs
+graft validation
+graft templates
+graft tools
+graft examples/demo_mine
+prune examples/demo_mine/datashed
+global-exclude __pycache__ *.py[cod] *.profile.yaml

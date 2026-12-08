@@ -1,0 +1,10 @@
+period,stage,dry_t,Au_gpt
+M1,gc_model,12000,2.1
+M1,gc_model,8000,1.4
+M1,mill,9500,1.95
+M1,mill,11200,1.6
+M2,gc_model,15000,1.8
+M2,mill,7000,1.7
+M2,mill,6500,1.75
+M2,mill,2100,2.3
+M2,gc_model,1000,0.9

@@ -1,0 +1,22 @@
+name: Feature request
+description: A workflow or check MineGeo should support
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: "**This issue is public.** Describe the workflow in general terms; no real company data."
+  - type: textarea
+    id: need
+    attributes:
+      label: The daily task and what is missing
+      description: Which stage (A data, B geology and grade, C mining decisions, D production, E reconcile and report)?
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How it is done today (other software, spreadsheets) and the expected output
+  - type: textarea
+    id: refs
+    attributes:
+      label: References (methods, papers, standards)

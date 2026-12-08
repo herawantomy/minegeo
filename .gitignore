@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+# profiles built from a real database hold its code lists
+*.profile.yaml
+private/
+output/
+# local database copy of the demo (private, not for the repository)
+examples/demo_mine/datashed/
+.coverage
+coverage.xml
+api-reference/

@@ -1,0 +1,120 @@
+# Changelog
+
+All notable changes. Versions follow `MAJOR.MINOR.PATCH`; see [docs/API.md](docs/API.md) for what each kind of
+release may change. Each entry lists **Upgrade notes** when existing scripts need a change.
+
+## Unreleased
+
+### Added
+- Continuous integration (`.github/workflows/ci.yml`):
+  - ruff lint and mypy on the typed core
+  - tests on Windows and Linux, Python 3.11 and 3.13, with an 89 % branch-coverage floor (90.5 % today)
+  - a wheel build installed into a clean Windows environment
+- `dev` extra (`pip install -e .[dev]`): pytest-cov, ruff, mypy, build.
+- `validate`:
+  - new check `mixed_crs`: a collar table with more than one coordinate system (e.g. two UTM zones) is an error.
+  - new check `collar_unusable`: the collar table given has no `hole_id` or `depth` column. This used to crash
+    with a `KeyError`.
+- `composite`:
+  - reports overlapping intervals (`overlap`) and empty or inverted intervals (`bad_interval`) as `error` issues.
+    Overlaps used to be composited silently, which counted the overlapping length twice.
+  - raises `ValueError` naming the missing column when `hole_id`, `from_m` or `to_m` is absent.
+- `kriging` raises `ValueError` naming any missing sample or block column. It used to give a bare `KeyError`.
+- `read_surface` / `read_esri_ascii`: an empty, headerless or cut-short `.asc` file gives a `ValueError` saying
+  what is wrong. It used to give a `KeyError` or a reshape error.
+- Docs:
+  - [docs/API.md](docs/API.md): stability levels, error conventions, issue codes, exit codes, output tables,
+    recommended parameter ranges.
+  - [docs/reconciliation.md](docs/reconciliation.md): definitions, default acceptance limits, worked example.
+- Tests (103 → 156):
+  - kriging against an independent ordinary-kriging solver
+  - hand-computed variograms
+  - every CLI command and exit code
+  - `build_profile` with a fake read-only connection
+  - broken and inconsistent inputs
+  - every Python example in the docs
+
+- Independent numerical validation: [docs/VALIDATION.md](docs/VALIDATION.md) and
+  `validation/run_validation.py`, 21 cases (desurvey, depletion, compositing, kriging, inverse distance,
+  variograms, reconciliation) against closed-form solutions, separately written textbook solvers, brute-force
+  loops and numerical integration, with stated tolerances and published synthetic inputs. CI re-runs them.
+- [docs/EXAMPLES.md](docs/EXAMPLES.md): a runnable, versioned example for every Stable function. CI runs them and
+  checks, from the syntax tree, that every Stable function is actually called (not only imported).
+- CI tests Python 3.12 as well (3.11, 3.12 and 3.13 on Linux and Windows), matching the package classifiers.
+- [docs/API.md](docs/API.md) "Guarantees": numerical precision, coordinate (CRS) behaviour, missing-data and
+  failure rules, with tests (`tests/test_guarantees.py`); an HTML API reference built by CI (pdoc).
+- Release operations: tag-driven [release workflow](.github/workflows/release.yml) (version and changelog
+  check, twine check, tests against the built wheel, GitHub Release with checksums, build provenance when
+  public, PyPI trusted publishing when switched on) and [RELEASING.md](RELEASING.md).
+- CI: secret scan of every commit (gitleaks and `tools/audit_history.py`), the source archive installed in a
+  fresh environment, and every documented example and command run against the installed wheel.
+- The source archive now includes the docs, the validation suite, the templates and the demo mine.
+
+- Public-release files: [docs/LIMITATIONS.md](docs/LIMITATIONS.md) (intended use, competent-person
+  disclaimer, method assumptions, validation evidence), CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md,
+  issue and pull-request templates, Dependabot, pip-audit in CI, project URLs, keywords and classifiers.
+
+### Fixed
+- `production.check_table` refused a table it had already checked (`cannot insert row, already exists`); the
+  rows are now re-numbered.
+- The app's demo buttons gave "Please choose a file" when the demo mine is not installed (a plain
+  `pip install`); the message now says how to point `MINEGEO_DEMO` at `examples/demo_mine`.
+- docs/LIMITATIONS.md: the private desurvey comparison is now stated with its tolerance (< 0.005 m, the rounding
+  of the stored coordinates) instead of "0.00 m", and points to the public cases.
+
+### Changed
+- The demo mine is on a local mine grid (`LOCAL:MINE_GRID`, origin 10 000 E / 50 000 N) instead of UTM 38N, so
+  it lies nowhere real. All results are unchanged apart from the coordinates. CRS examples in help text use
+  EPSG:32633.
+- `validate` range messages read `>= 0` instead of `0..None`.
+- `pyproject.toml` uses the SPDX licence string (`license = "MIT"`). Older setuptools stop building the
+  previous form in February 2027.
+
+### Upgrade notes
+- `composite` can now return `error` rows in its issues table. Filter on `level == "error"` if you stop on errors.
+
+## 0.5.1 - 2026-12-08
+- Demo mine corrected:
+  - the resource holes are inclined (−60° toward 270) instead of near-vertical, so they cross the vein
+  - both the resource and the grade-control model are estimated by ordinary kriging
+- Offline installer: installs to `%USERPROFILE%\MineGeo\app`. The Microsoft Store Python redirects writes under
+  AppData, and the setup now detects that.
+
+## 0.5.0 - 2026-12-08
+- `qaqc`:
+  - CRMs: z-scores, 2 SD / 3 SD rules, the two-beyond-2-SD rule, bias
+  - blanks, and duplicates (HARD per type)
+  - pass / warning / fail per batch
+- `reconciliation.reconcile_period`: the F1 / F2 / F3 / MCF chain for one period, built from both block models,
+  two survey surfaces, the ore rule and the mill feed.
+
+## 0.4.0 - 2026-12-08
+- `survey`:
+  - surfaces from XYZ, ESRI ASCII, DXF and GeoTIFF
+  - whole-block and partial-block depletion between surfaces
+  - depletion along an underground drive
+- `production`: versioned production model (mined fraction per block per period, history file, mined-stage
+  parcels), plant recoveries and metallurgical balance.
+- `stockpile`: ledger with mass-weighted grades and survey differences.
+
+## 0.3.0 - 2026-12-08
+- `gradecontrol`:
+  - ore probability (indicator kriging with a confidence term)
+  - ore / uncertain / waste for a required probability
+  - cut-off and probability sliders in the app
+- `digmap`: ore polygons per bench with a minimum mining width (WKT), approval, and tonnes / grade / metal inside
+  any polygon or blast outline.
+
+## 0.2.0 - 2026-12-07
+- `blockmodel`:
+  - ordinary block kriging with an anisotropic nested variogram, kriging variance and slope of regression
+  - experimental variograms and a fitted starting model
+- `reporting.report_pack`: one Excel workbook with summary, tables and charts.
+
+## 0.1.0 - 2026-12-07
+- Data contract with `validate`, minimum-curvature desurvey, compositing, IDW, grade units and contained metal.
+- `gradecontrol`: cut-off classes (defaults Au 1 g/t, Cu 1 %, Zn 1 %) and metal equivalent.
+- `database`: read-only import profile, Excel import templates, file checks and `db-export` mappings.
+- Production Excel templates and checks.
+- `reconciliation`: factors between any two stages and the metal waterfall.
+- Local browser app (`minegeo app`), command line, and the offline Windows installer.

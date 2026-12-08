@@ -1,0 +1,22 @@
+case,function,reference,metric,n_compared,max_error,tolerance,result
+A1,core.drillhole stations + locate,"straight line, closed form","max 3D position error, m",121,7.27596e-12,1e-06,pass
+A2,core.drillhole stations + locate,"vertical-plane build arc (vertical to -30 deg), closed form","max 3D position error, m",121,8.52651e-14,1e-06,pass
+A3,core.drillhole stations + locate,"arc in an oblique plane, closed form","max 3D position error, m",121,5.68434e-14,1e-06,pass
+A4a,core.drillhole stations + locate,"helix, closed form; readings every 30 m (method error, not exact)","max 3D position error, m",121,0.17086,0.5,pass
+A4b,core.drillhole stations + locate,"helix, closed form; readings every 3 m (method error, not exact)","max 3D position error, m",121,0.00170599,0.005,pass
+A4c,core.drillhole stations + locate,convergence: error ratio 30 m / 3 m spacing must be >= 50,50 / observed ratio (pass if <= 1),2,0.499238,1,pass
+A5,core.drillhole stations + locate,"textbook minimum-curvature formula, written independently","max 3D station error, m",11,4.26326e-14,1e-06,pass
+B1,survey.deplete_between_surfaces,"block centre test against the planes, closed form",blocks classified differently,1200,0,0,pass
+B2a,survey.deplete_fraction,exact overlap by numerical integration (SciPy quad); 4x4 columns per block (method error),max error in mined fraction of a block,1200,0.00328804,0.02,pass
+B2b,survey.deplete_fraction,exact overlap by numerical integration (SciPy quad); 16x16 columns per block (method error),max error in mined fraction of a block,1200,0.000205503,0.002,pass
+B3,survey.deplete_fraction,"total volume between the planes inside the model, closed form",relative volume error,1,0,0.001,pass
+C1,blockmodel.composite,"length-weighted mean of overlapping samples, brute force","max grade error, g/t",167,0,1e-09,pass
+C2,blockmodel.composite,sum of grade x length before and after,max relative metal difference per hole,5,2.1777e-16,1e-09,pass
+D1,blockmodel.kriging (point),textbook ordinary kriging solver written independently,max relative estimate error,25,4.01897e-15,1e-06,pass
+D2,blockmodel.kriging (point),textbook ordinary kriging solver written independently,max relative kriging-variance error,25,1.19451e-15,1e-06,pass
+D3,blockmodel.kriging (block),"textbook ordinary block kriging, own discretisation",max relative estimate error,25,5.50935e-15,1e-06,pass
+D4,blockmodel.idw,"inverse-distance formula, brute force","max estimate error, g/t",25,4.44089e-16,1e-09,pass
+D5,blockmodel.experimental,semivariogram by brute-force loop over all pairs,max gamma or pair-count difference,6,6.66134e-16,1e-09,pass
+E1,reconciliation.summarise_stages,mass-weighted grade by hand,max tonnes or grade difference,4,0,1e-09,pass
+E2,reconciliation.factor_values,factor definitions by hand (metal in grams),max relative difference,5,0,1e-12,pass
+E3,reconciliation.waterfall,metal change by hand; effects must add up to it,"max metal difference, g",1,2.10321e-12,1e-06,pass

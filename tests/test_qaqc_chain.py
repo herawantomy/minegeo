@@ -24,9 +24,9 @@ def test_crm_rules_blanks_duplicates_and_batch_status():
     res = run_qaqc(pd.DataFrame(rows), CERT, blank_limits={"Au_gpt": 0.05}, min_mean={"Au_gpt": 0.05})
     st = res.crm.set_index("sample_id")["status"]
     assert st["C1"] == "pass" and st["C2"] == "fail" and st["C3"] == "fail" and st["C4"] == "warning"
-    assert st["C5"] == "warning"                                                 # missing result is not zero
+    assert st["C5"] == "not judged"                       # a missing result is not zero, and not a fail: left out
     b = res.batches.set_index("batch")["status"]
-    assert b["B1"] == "pass" and b["B2"] == "fail" and b["B3"] == "fail" and b["B4"] == "warning"
+    assert b["B1"] == "pass" and b["B2"] == "fail" and b["B3"] == "fail" and b["B4"] == "not judged"
     d = res.duplicates.set_index("sample_id")
     assert d.loc["S2", "hard_pct"] == pytest.approx(0.2 / 4.2 * 100) and d.loc["S2", "status"] == "pass"
     assert d.loc["S4", "status"] == "not judged"
@@ -67,3 +67,38 @@ def test_samples_without_a_batch_are_grouped_not_crashing():
     res = run_qaqc(pd.DataFrame(rows), CERT)
     b = res.batches.set_index("batch")
     assert set(b.index) == {"B1", "(no batch)"} and b.loc["(no batch)", "samples"] == 2
+
+
+def test_qc_that_cannot_be_judged_is_left_out():
+    rows = [_row("C1", "B1", "CRM", 1.02, "A"), _row("C2", "B1", "CRM", 5.0, "NOCERT"),       # no reference value
+            _row("D1", "B1", "FDUP", 1.0, parent="MISSING"),                                   # original not found
+            _row("C3", "B2", "CRM", 9.9, "NOCERT")]
+    cert = pd.concat([CERT, pd.DataFrame([{"standard_id": "NOSD", "grade": "Au_gpt", "certified": 1.0, "sd": None}])])
+    res = run_qaqc(pd.DataFrame(rows), cert)
+    st = res.crm.set_index("sample_id")["status"]
+    assert st["C1"] == "pass" and st["C2"] == "not judged" and st["C3"] == "not judged"
+    assert res.duplicates.set_index("sample_id").loc["D1", "status"] == "not judged"
+    b = res.batches.set_index("batch")
+    assert b.loc["B1", "status"] == "pass" and b.loc["B1", "not_judged"] == 2   # judged on what can be judged
+    assert b.loc["B2", "status"] == "not judged"                                 # nothing judgeable: no false fail
+
+
+def test_team_rule_bias_and_sd_with_method_matching():
+    cert = pd.DataFrame([
+        {"standard_id": "A", "grade": "Au_gpt", "certified": 1.0, "sd": 0.02, "method": "FA50", "preferred": 1},
+        {"standard_id": "A", "grade": "Au_gpt", "certified": 2.0, "sd": 0.02, "method": "AR", "preferred": 0}])
+    rows = [_row("C1", "B1", "CRM", 1.04, "A"),       # 4 %, 2 SD -> pass (bias within 5 %)
+            _row("C2", "B1", "CRM", 1.08, "A"),       # 8 %, 4 SD -> warning (5-10 % and beyond 2 SD)
+            _row("C3", "B2", "CRM", 1.12, "A"),       # 12 %, 6 SD -> fail
+            _row("C4", "B3", "CRM", 1.12, "A"), _row("C5", "B3", "CRM", 0.85, "A"),   # two fails -> batch fail
+            _row("C6", "B4", "CRM", 2.02, "A")]       # AR method: compared with the AR value (1 % bias) -> pass
+    df = pd.DataFrame(rows).assign(method=["FA50"] * 5 + ["AR"])
+    res = run_qaqc(df, cert, crm_pass_pct=5, crm_fail_pct=10, batch_crm_fails=2, warnings_pass=True)
+    st = res.crm.set_index("sample_id")["status"]
+    assert list(st[["C1", "C2", "C3", "C6"]]) == ["pass", "warning", "fail", "pass"]
+    b = res.batches.set_index("batch")["status"]
+    assert b["B1"] == "pass"                  # only a warning: passes with warnings_pass
+    assert b["B2"] == "check"                 # one failed CRM, batch limit 2: check, not failed
+    assert b["B3"] == "fail"
+    assert run_qaqc(df, cert, crm_pass_pct=5, crm_fail_pct=10).batches.set_index("batch").loc["B1", "status"] \
+        == "warning"                          # default: warnings are shown on the batch

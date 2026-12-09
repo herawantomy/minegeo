@@ -249,14 +249,40 @@ def run_qaqc_task(files, p, out: Path) -> RunResult:
     blank = {k: float(v) for k, v in _pairs(p["blank_limits"]).items()}
     dups = {k: float(v) for k, v in _pairs(p["duplicate_limits"]).items()}
     mins = {k: float(v) for k, v in _pairs(p.get("min_mean", "")).items()}
+    from minegeo.core.contract import grade_columns
+
+    swaps: list[str] = []
+    blank = _map_grades(blank, assays.columns, swaps)
+    mins = _map_grades(mins, assays.columns, swaps)
+    have = list(grade_columns(assays.columns))
+    judged = []
+    for el in [e.strip() for e in str(p.get("elements") or "").replace(";", ",").split(",") if e.strip()]:
+        cols = [c for c in have if c.split("_")[0].lower() == el.split("_")[0].lower()]
+        cols.sort(key=lambda c: ["gpt", "ppm", "pct", "ppb"].index(c.split("_")[-1])
+                  if c.split("_")[-1] in ("gpt", "ppm", "pct", "ppb") else 9)
+        if cols:
+            judged.append(cols[0])
+    if str(p.get("elements") or "").strip() and not judged:
+        raise ValueError(f"none of the elements {p['elements']!r} is a grade column of the assay file; its grade "
+                         f"columns are: {_grades_text(assays.columns)}")
     res = run_qaqc(assays, certs, crm_codes=p["crm_codes"], blank_codes=p["blank_codes"], duplicate_limits=dups,
-                   blank_limits=blank, min_mean=mins)
+                   blank_limits=blank, min_mean=mins, grades=judged or None,
+                   crm_pass_pct=float(p["crm_pass_pct"]), crm_fail_pct=float(p["crm_fail_pct"]),
+                   crm_warn_sd=float(p["crm_warn_sd"]), crm_fail_sd=float(p["crm_fail_sd"]),
+                   batch_crm_fails=int(float(p["batch_crm_fails"])), warnings_pass=bool(p.get("warnings_pass")))
     for name in ("crm", "blanks", "duplicates", "batches", "crm_summary", "duplicate_summary"):
         getattr(res, name).to_csv(out / f"qaqc_{name}.csv", index=False)
     b = res.batches
-    lines = [f"{len(b)} batches: " + ", ".join(f"{int((b['status'] == s).sum())} {s}" for s in ("pass", "warning",
-                                                                                                    "fail"))]
-    for _, r in b[b["status"] != "pass"].iterrows():
+    lines = [f"{len(b)} batches: " + ", ".join(f"{int((b['status'] == s).sum())} {s}"
+                                              for s in ("pass", "warning", "check", "fail", "not judged"))]
+    if judged:
+        lines.insert(0, "judged: " + ", ".join(judged))
+    lines[0:0] = list(dict.fromkeys(swaps))
+    left_out = int(sum((getattr(res, n)["status"] == "not judged").sum() for n in ("crm", "blanks", "duplicates")))
+    if left_out:
+        lines.append(f"{left_out} QC results could not be judged (no reference value, no result, original not "
+                     "found or no batch) and are left out of pass / fail; see the note column")
+    for _, r in b[b["status"].isin(["warning", "check", "fail"])].iterrows():
         lines.append(f"  {r['batch']}: {r['status']} (CRM fail {r['crm_fail']}, CRM warning {r['crm_warning']}, "
                      f"blank fail {r['blank_fail']})")
     if certs is None:
@@ -265,7 +291,7 @@ def run_qaqc_task(files, p, out: Path) -> RunResult:
         lines.append(f"duplicates {r['type']} {r['grade']}: {r['within_limit_pct']:.0f} % of {int(r['pairs'])} pairs "
                      f"within {r['limit_pct']:g} % HARD")
     lines.append("-> qaqc_batches.csv, qaqc_crm.csv, qaqc_blanks.csv, qaqc_duplicates.csv and summaries")
-    issues = pd.concat([res.crm[res.crm["status"] != "pass"].assign(level=lambda d: d["status"].map(
+    issues = pd.concat([res.crm[res.crm["status"].isin(["fail", "warning"])].assign(level=lambda d: d["status"].map(
         {"fail": "error", "warning": "warning"}), check="crm", message=lambda d: d["standard_id"] + " " + d["grade"]
         + " z = " + d["z"].round(2).astype(str) + " " + d["note"].fillna("")),
                         res.blanks[res.blanks["status"] != "pass"].assign(
@@ -715,7 +741,8 @@ RECIPES: list[Recipe] = [
            (Param("ends", "Also give the start and end coordinates of each interval", "check", False),),
            run_desurvey),
     Recipe("qaqc", "A", "Assay QA/QC",
-           "CRMs (z-scores, 2 SD / 3 SD, bias), blanks and duplicates (HARD), with pass / warning / fail per batch.",
+           "CRMs (bias % and 2 SD / 3 SD), blanks and duplicates (HARD), with pass / check / fail per batch; QC that "
+           "cannot be judged is left out.",
            (FileInput("assays", "Assays with sample_id, batch, sample_type, standard_id, parent_id (CSV)",
                       demo="qaqc_assays"),
             FileInput("certificates", "CRM certificates: standard_id, grade, certified, sd (CSV)", False,
@@ -724,7 +751,16 @@ RECIPES: list[Recipe] = [
             Param("blank_codes", "Sample types that are blanks", "text", "BLK, BLANK"),
             Param("blank_limits", "Blank limits (grade=maximum)", "text", "Au_gpt=0.05"),
             Param("duplicate_limits", "Duplicate limits, HARD % (type=limit)", "text", "FDUP=20, CDUP=10, PDUP=10"),
-            Param("min_mean", "Do not judge duplicate pairs with a mean below (grade=value)", "text", "Au_gpt=0.05")),
+            Param("min_mean", "Do not judge duplicate pairs with a mean below (grade=value)", "text", "Au_gpt=0.05"),
+            Param("elements", "Elements to judge (empty = every grade)", "text", "Au, Cu, Zn",
+                  "One grade column per element: g/t, ppm or % before ppb"),
+            Param("crm_pass_pct", "CRM: pass when |bias| is at most (%)", "number", 5.0),
+            Param("crm_fail_pct", "CRM: fail when |bias| is over (%) and beyond the fail SD", "number", 10.0),
+            Param("crm_warn_sd", "CRM: warning beyond (SD)", "number", 2.0),
+            Param("crm_fail_sd", "CRM: fail beyond (SD)", "number", 3.0),
+            Param("batch_crm_fails", "A batch fails at this many failed CRMs (or any failed blank)", "number", 2),
+            Param("warnings_pass", "CRM warnings (between the pass and fail limits) still pass the batch", "check",
+                  True)),
            run_qaqc_task),
     Recipe("db_check", "A", "Check a database import file",
            "Check a CSV or Excel file against a database import profile before loading it.",

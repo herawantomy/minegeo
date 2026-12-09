@@ -62,6 +62,7 @@ function dbHtml(){const d=S.source;
 if(d.connected){const c=d.counts||{},par=Object.entries(d.params||{});
 return `<div class="card db" style="margin-bottom:16px"><b>Database</b> <span class="badge">connected</span>${d.demo?' <span class="badge">demo data</span>':""}
 <p>${esc(d.describe)}: ${Object.entries(c).map(([t,n])=>`${esc(t)} ${Number(n).toLocaleString()} rows`).join(", ")}${d.n_errors?` <span class="err">(${d.n_errors} data errors - run "Read from a database" to see them)</span>`:""}</p>
+${Object.keys(d.skipped||{}).length?`<p class="muted" style="font-size:13px">Left out (could not be read): ${Object.entries(d.skipped).map(([t,why])=>`<b>${esc(t)}</b> - ${esc(why)}`).join("; ")}</p>`:""}
 ${par.length?`<div class="ctl" style="margin-top:8px">${par.map(([k,v])=>`<label>${esc(k)} <input type="text" data-dbp="${esc(k)}" value="${esc(v)}" style="width:140px"></label>`).join("")}</div>`:""}
 <div class="btns"><button class="sec" onclick="reloadDb()">Reload${par.length?" with these values":""}</button><button class="sec" onclick="disconnectDb()">Change database</button></div>
 <p class="muted" style="font-size:12px;margin-top:6px">Every task now has a <b>Run on database</b> button: inputs you leave empty are read from the matching database table. MineGeo only reads from the database.</p></div>`}

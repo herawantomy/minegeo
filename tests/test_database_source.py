@@ -279,4 +279,21 @@ def test_odbc_picker_turns_a_data_source_name_into_a_connection(tmp_path, monkey
     layout.write_text(yaml.safe_dump({"params": {"project": "P1"}, "tables": {"collar": SPEC["tables"]["collar"]}}),
                       encoding="utf-8")
     st = app.connect_source(kind="odbc", target="MineDB", layout=str(layout))
-    assert st["ok"] and calls == ["DSN=MineDB"] and st["counts"] == {"collar": 1}
+    assert st["ok"] and calls and set(calls) == {"DSN=MineDB"} and st["counts"] == {"collar": 1}
+
+
+def test_app_leaves_out_a_table_that_cannot_be_read(sqlite_source, tmp_path):
+    spec = yaml.safe_load(sqlite_source.read_text(encoding="utf-8"))
+    spec["tables"]["blocks"] = {"from": "no_such_table"}
+    spec["database"]["path"] = str(sqlite_source.parent / "mine.sqlite")
+    src = tmp_path / "with_bad_table.yaml"
+    src.write_text(yaml.safe_dump(spec, sort_keys=False), encoding="utf-8")
+    app = App(tmp_path / "runs")
+    st = app.connect_source(str(src))
+    assert st["ok"] and set(st["tables"]) == {"collar", "survey", "interval"}
+    assert list(st["skipped"]) == ["blocks"] and "no_such_table" in st["skipped"]["blocks"]
+    assert app.run("desurvey", {}, {}, use_source=True)["ok"]
+    spec["tables"] = {"collar": {"from": "nothing_here"}}
+    src.write_text(yaml.safe_dump(spec, sort_keys=False), encoding="utf-8")
+    bad = app.connect_source(str(src))
+    assert not bad["ok"] and "Could not read any table" in bad["error"]

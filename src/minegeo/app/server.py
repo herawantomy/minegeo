@@ -210,7 +210,17 @@ class App:
         try:
             src = load_source(path)
             given = {k: v for k, v in params.items() if str(v).strip() != ""}
-            tables, issues = read_source(src, params=given)
+            skipped: dict[str, str] = {}
+            for t in list(src.tables):                   # a table that cannot be read is left out, with the reason
+                try:
+                    read_source(src, [t], params=given)
+                except Exception as exc:   # noqa: BLE001 - the reason is shown on the Database card
+                    skipped[t] = str(exc).splitlines()[0][:200]
+            ok_tables = [t for t in src.tables if t not in skipped]
+            if not ok_tables:
+                first = next(iter(skipped.values()), "no tables")
+                return {"ok": False, "error": f"Could not read any table of the database: {first}"}
+            tables, issues = read_source(src, ok_tables, params=given)
         except FileNotFoundError:
             return {"ok": False, "error": f"File not found: {path}"}
         except (ValueError, KeyError) as exc:
@@ -220,7 +230,7 @@ class App:
         cfg = {"path": str(Path(path).resolve()), "name": src.name, "kind": src.kind, "describe": src.describe(),
                "params": {**src.params, **given}, "counts": {t: len(df) for t, df in tables.items()},
                "n_errors": int((issues["level"] == "error").sum()) if len(issues) else 0,
-               "picked": picked, "demo": bool(demo), "tables": sorted(tables),
+               "picked": picked, "demo": bool(demo), "tables": sorted(tables), "skipped": skipped,
                "connected_at": dt.datetime.now().isoformat(timespec="seconds")}
         self.source_settings.write_text(json.dumps(cfg, indent=2, default=str), encoding="utf-8")
         if not demo:                                     # the demo is one button away; recent is for your own

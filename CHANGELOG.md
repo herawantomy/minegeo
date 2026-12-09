@@ -5,6 +5,25 @@ release may change. Each entry lists **Upgrade notes** when existing scripts nee
 
 ## Unreleased
 
+## 1.2.2 - 2026-12-09
+
+### Changed
+- **QC that cannot be judged is left out, not failed.** A CRM with no reference value, SD or result, a blank with no
+  result, a duplicate whose original is not found, and samples without a batch are "not judged": they are listed
+  with a note but do not count as warnings or fails. A batch whose QC can't be judged at all is "not judged".
+- **Connecting a database skips a table that can't be read** and connects the others; the Database card lists
+  the tables left out and why.
+
+### Added
+- CRM rule with bias and SD together: `check_crm` / `run_qaqc` take `pass_pct` / `crm_pass_pct`, `fail_pct` /
+  `crm_fail_pct`, `warn_sd`, `fail_sd`. A CRM fails only when |bias| is over the fail % **and** beyond the fail SD,
+  and is a warning when over the pass % and beyond the warning SD. The reference value for the sample's own assay
+  method is used first (`method` columns), then the preferred one.
+- Batch rule: `batch_crm_fails` (a batch fails at this many failed CRMs or any failed blank; fewer gives "check")
+  and `warnings_pass` (CRM warnings do not hold a batch).
+- The app's Assay QA/QC form: elements to judge (default Au, Cu, Zn), bias and SD limits (5 % / 10 %, 2 / 3 SD),
+  batch fail limit (2 CRMs) and "warnings still pass the batch" (on).
+
 ## 1.2.1 - 2026-12-09
 
 ### Fixed

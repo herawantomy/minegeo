@@ -128,6 +128,14 @@ def check_duplicates(assays: pd.DataFrame, limits: Mapping[str, float], grades: 
                                        "hard_pct", "limit_pct", "status", "note"])
 
 
+NO_BATCH = "(no batch)"
+
+
+def _batch_text(batch: pd.Series) -> pd.Series:
+    """Batch numbers as text; a missing batch is "(no batch)" (pandas 3 keeps NaN through astype(str))."""
+    return batch.astype(object).where(batch.notna(), NO_BATCH).astype(str)
+
+
 def run_qaqc(assays: pd.DataFrame, certificates: pd.DataFrame | None = None, *,
              crm_codes: Iterable[str] | str = "CRM,STD", blank_codes: Iterable[str] | str = "BLK,BLANK",
              duplicate_limits: Mapping[str, float] | None = None, blank_limits: Mapping[str, float] | None = None,
@@ -148,14 +156,14 @@ def run_qaqc(assays: pd.DataFrame, certificates: pd.DataFrame | None = None, *,
     dups = check_duplicates(assays, dl, grades, min_mean)
 
     batches = []
-    for b in sorted(assays["batch"].astype(str).unique()):
-        c = crm[crm["batch"].astype(str) == b]
-        k = blanks[blanks["batch"].astype(str) == b]
-        d = dups[dups["batch"].astype(str) == b]
+    for b in sorted(_batch_text(assays["batch"]).unique()):
+        c = crm[_batch_text(crm["batch"]) == b]
+        k = blanks[_batch_text(blanks["batch"]) == b]
+        d = dups[_batch_text(dups["batch"]) == b]
         n_fail = int((c["status"] == FAIL).sum() + (k["status"] == FAIL).sum())
         n_warn = int((c["status"] == WARN).sum())
         status = FAIL if n_fail else (WARN if n_warn else PASS)
-        n_samples = int((assays["batch"].astype(str) == b).sum())
+        n_samples = int((_batch_text(assays["batch"]) == b).sum())
         batches.append({"batch": b, "samples": n_samples, "crm": len(c), "crm_fail": int((c["status"] == FAIL).sum()),
                         "crm_warning": n_warn, "blanks": len(k), "blank_fail": int((k["status"] == FAIL).sum()),
                         "duplicates": len(d), "duplicate_fail": int((d["status"] == FAIL).sum()), "status": status})

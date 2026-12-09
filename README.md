@@ -66,7 +66,7 @@ print(estimate[["x", "y", "z", "Au_gpt", "kv", "slope"]].dropna().head())
 
 ## What is in the box
 
-Version: **1.2.0**. The functions marked Stable in [docs/API.md](docs/API.md) keep their arguments and outputs
+Version: **1.2.1**. The functions marked Stable in [docs/API.md](docs/API.md) keep their arguments and outputs
 across all 1.x releases; Beta and Experimental parts may still change in a minor release. The
 app's home tiles follow the workflow stages: A data, B geology and grade, C mining decisions, D production, and
 E reconcile and report.

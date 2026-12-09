@@ -60,3 +60,10 @@ def test_reconcile_period_f1_f2_f3():
     assert list(falls) == ["Au_gpt"]
     with pytest.raises(ValueError):
         reconcile_period(res_bm, gc_bm, flat(110.0), flat(100.0), "P1", "nonsense >>")
+
+
+def test_samples_without_a_batch_are_grouped_not_crashing():
+    rows = [_row("S1", "B1", "RC", 2.0), _row("C1", None, "CRM", 1.05, "A"), _row("S2", None, "RC", 1.0)]
+    res = run_qaqc(pd.DataFrame(rows), CERT)
+    b = res.batches.set_index("batch")
+    assert set(b.index) == {"B1", "(no batch)"} and b.loc["(no batch)", "samples"] == 2

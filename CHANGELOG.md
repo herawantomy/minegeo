@@ -5,6 +5,13 @@ release may change. Each entry lists **Upgrade notes** when existing scripts nee
 
 ## Unreleased
 
+## 1.2.1 - 2026-12-09
+
+### Fixed
+- Assay QA/QC crashed (`'<' not supported between instances of 'float' and 'str'`) when some samples have no batch
+  number, which is common in real databases (pandas 3 keeps missing values through `astype(str)`). Samples without
+  a batch are now grouped as `(no batch)` in the batch summary.
+
 ## 1.2.0 - 2026-12-09
 
 ### Changed

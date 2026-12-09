@@ -6,7 +6,7 @@
 [![Python 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Validation: 21 independent cases](https://img.shields.io/badge/validation-21%20independent%20cases-brightgreen)](docs/VALIDATION.md)
-[![Release 1.0.0](https://img.shields.io/github/v/release/herawantomy/minegeo?label=release)](https://github.com/herawantomy/minegeo/releases)
+[![Latest release](https://img.shields.io/github/v/release/herawantomy/minegeo?label=release)](https://github.com/herawantomy/minegeo/releases)
 
 MineGeo covers the daily work of a mine geologist, from drillhole data to the month-end reconciliation, in plain,
 transparent Python:
@@ -28,7 +28,7 @@ offline.
 - **Transparent:** every result can be traced to plain-text code and a run folder holding its inputs, settings,
   outputs and issues. Nothing is a black box.
 - **Checked:** 21 independent numerical validation cases are compared against closed-form solutions and
-  separately written solvers ([docs/VALIDATION.md](docs/VALIDATION.md)). More than 220 tests run on Linux and
+  separately written solvers ([docs/VALIDATION.md](docs/VALIDATION.md)). More than 250 tests run on Linux and
   Windows on every change.
 - **Safe with data:** a missing value is never read as zero, input files are never modified, and data problems
   come back as an issues table instead of a crash.
@@ -66,7 +66,7 @@ print(estimate[["x", "y", "z", "Au_gpt", "kv", "slope"]].dropna().head())
 
 ## What is in the box
 
-Version: **1.0.0**. The functions marked Stable in [docs/API.md](docs/API.md) keep their arguments and outputs
+Version: **1.2.0**. The functions marked Stable in [docs/API.md](docs/API.md) keep their arguments and outputs
 across all 1.x releases; Beta and Experimental parts may still change in a minor release. The
 app's home tiles follow the workflow stages: A data, B geology and grade, C mining decisions, D production, and
 E reconcile and report.

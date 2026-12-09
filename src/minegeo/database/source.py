@@ -74,6 +74,7 @@ class Source:
     tables: dict[str, dict]
     params: dict[str, object] = field(default_factory=dict)
     name: str = ""
+    results: str = ""                             # a DuckDB file for the app's run results ("" = none)
 
     def describe(self) -> str:
         """Kind and file name, never the connection string (it may hold a server name or a password)."""
@@ -119,8 +120,21 @@ def source_from_dict(spec: Mapping, base: str | Path | None = None) -> Source:
             raise ValueError(f"table name '{t}' must be letters, digits and _ (e.g. collar, survey, interval, blocks)")
         if not isinstance(ts, Mapping) or not (ts.get("from") or ts.get("query")):
             raise ValueError(f"table '{t}' needs 'from' (a database table) or 'query' (a SELECT)")
+    results = str(spec.get("results") or "").strip()
+    if results:
+        if results.lower() == "same":
+            if kind != "duckdb":
+                raise ValueError("results: same needs a duckdb database; give the path of a results .duckdb file")
+            results = target
+        else:
+            rp = Path(results)
+            if not rp.is_absolute() and base is not None:
+                rp = Path(base) / rp
+            if rp.suffix.lower() != ".duckdb":
+                raise ValueError("results must be a .duckdb file (MineGeo never writes into the source database)")
+            results = str(rp)
     return Source(kind=kind, target=target, tables={k: dict(v) for k, v in tables.items()},
-                  params=dict(spec.get("params") or {}), name=str(spec.get("name") or ""))
+                  params=dict(spec.get("params") or {}), name=str(spec.get("name") or ""), results=results)
 
 
 def check_select(sql: str) -> str:

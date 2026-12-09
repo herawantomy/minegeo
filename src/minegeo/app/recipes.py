@@ -113,6 +113,12 @@ def _map_grades(d: dict, columns, notes: list[str]) -> dict:
     return out
 
 
+def _rule_for(rule: str, columns, notes: list[str]) -> str:
+    """An ore rule (``Au_gpt >= 1``) with each g/t or ppm grade turned into the twin column the file has."""
+    return re.sub(r"\b[A-Za-z]{1,3}_(?:gpt|ppm)\b",
+                  lambda m: _map_grades({m.group(0): 0}, columns, notes).popitem()[0], str(rule))
+
+
 def _pairs(text: str, sep: str = "=") -> dict[str, str]:
     out = {}
     for item in str(text).replace(";", ",").split(","):
@@ -166,6 +172,60 @@ def run_desurvey(files, p, out: Path) -> RunResult:
     return RunResult(lines, issues)
 
 
+def _top_cut(comps: pd.DataFrame, text: str, lines: list[str]) -> pd.DataFrame:
+    """Cap grades at their top-cut (``Au_ppm=10, Cu_pct=5``); the uncapped value is kept as ``<grade>_uncut``."""
+    if not str(text or "").strip():
+        return comps
+    swaps: list[str] = []
+    caps = _map_grades({k: float(v) for k, v in _pairs(text).items()}, comps.columns, swaps)
+    lines.extend(dict.fromkeys(swaps))
+    for g, cap in caps.items():
+        if g not in comps.columns:
+            raise ValueError(f"top-cut grade {g!r} is not a column; grade columns are: {_grades_text(comps.columns)}")
+        n = int((comps[g] > cap).sum())
+        comps[f"{g}_uncut"] = comps[g]
+        comps[g] = comps[g].clip(upper=cap)
+        lines.append(f"top-cut {g} at {cap:g}: {n} composites capped")
+    return comps
+
+
+def _pick_grades(columns, text: str) -> list[str] | None:
+    """Grade columns for a list of elements or columns (``Au, Cu`` or ``Au_ppm``); None = every grade."""
+    from minegeo.core.contract import grade_columns
+
+    if not str(text or "").strip():
+        return None
+    have = list(grade_columns(columns))
+    out: list[str] = []
+    for item in [t.strip() for t in str(text).replace(";", ",").split(",") if t.strip()]:
+        if item in have:
+            out.append(item)
+            continue
+        cols = [c for c in have if c.split("_")[0].lower() == item.split("_")[0].lower()]
+        cols.sort(key=lambda c: ["gpt", "ppm", "pct", "ppb"].index(c.split("_")[-1])
+                  if c.split("_")[-1] in ("gpt", "ppm", "pct", "ppb") else 9)
+        if cols:
+            out.append(cols[0])
+    if not out:
+        raise ValueError(f"none of {text!r} is a grade column; grade columns are: {_grades_text(columns)}")
+    return list(dict.fromkeys(out))
+
+
+def _wireframe_domain(spec: str, name: str, comps: pd.DataFrame, blocks: pd.DataFrame,
+                      lines: list[str]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Keep only composites and blocks inside the wireframes (block centres), domain = ``name``."""
+    from minegeo.core.wireframe import inside_any, load_wireframes
+
+    meshes = load_wireframes(spec)
+    ci = inside_any(meshes, comps[["x", "y", "z"]].to_numpy(float))
+    bi = inside_any(meshes, blocks[["x", "y", "z"]].to_numpy(float))
+    lines.append(f"wireframes: {len(meshes)} solids; {int(ci.sum())} of {len(comps)} composites and {int(bi.sum())} "
+                 f"of {len(blocks)} blocks inside (domain {name})")
+    if not ci.any():
+        raise ValueError("no composite lies inside the wireframes - check the files and the coordinate system")
+    return comps[ci].assign(domain=name), blocks[bi].assign(domain=name).reset_index(drop=True)
+
+
 def run_composite(files, p, out: Path) -> RunResult:
     from minegeo.blockmodel import composite
     from minegeo.core.drillhole import add_xyz
@@ -178,6 +238,7 @@ def run_composite(files, p, out: Path) -> RunResult:
         comps, ds = add_xyz(comps, _csv(files["collar"]), _csv(files["survey"]))
         issues = pd.concat([issues, ds], ignore_index=True)
         lines.append("mid-point coordinates added from collar and survey")
+    comps = _top_cut(comps, p.get("top_cut", ""), lines)
     comps.to_csv(out / "composites.csv", index=False)
     lines.append("-> composites.csv")
     return RunResult(lines, issues)
@@ -318,9 +379,11 @@ def run_recon_chain(files, p, out: Path) -> RunResult:
         mill = mill_stage(feed) if len(feed) else None
     mined = _csv(files["mined"]) if files.get("mined") else None
     period = str(p["period"]).strip() or "period"
-    stages, factors, falls = reconcile_period(_csv(files["resource"]), _csv(files["gc"]),
-                                              read_surface(files["before"]), read_surface(files["after"]), period,
-                                              p["ore_rule"], mill=mill, mined=mined, partial=bool(p.get("partial")))
+    resource, gc = _csv(files["resource"]), _csv(files["gc"])
+    swaps: list[str] = []
+    rule = _rule_for(p["ore_rule"], resource.columns, swaps)
+    stages, factors, falls = reconcile_period(resource, gc, read_surface(files["before"]), read_surface(files["after"]),
+                                              period, rule, mill=mill, mined=mined, partial=bool(p.get("partial")))
     stages.to_csv(out / "recon_stages.csv", index=False)
     factors.to_csv(out / "recon_factors.csv", index=False)
     for g, w in falls.items():
@@ -329,7 +392,8 @@ def run_recon_chain(files, p, out: Path) -> RunResult:
     report_pack(out / "recon_report_pack.xlsx", {"Factors": factors, **{f"Waterfall {g}": w for g, w in falls.items()},
                                                  "Stages": stages},
                 title=f"Reconciliation {period}", period=period)
-    lines = [f"period {period}, ore = {p['ore_rule']}: " + ", ".join(f"{s} {t:,.0f} t" for s, t in totals.items())]
+    lines = list(dict.fromkeys(swaps)) + [f"period {period}, ore = {rule}: " + ", ".join(
+        f"{s} {t:,.0f} t" for s, t in totals.items())]
     for _, r in factors.iterrows():
         lines.append(f"  {r['factor']} {r['grade']}: tonnage {r['tonnage_factor']:.2f}, grade {r['grade_factor']:.2f}, "
                      f"metal {r['metal_factor']:.2f}" if r["status"] == "ok" else f"  {r['factor']} {r['grade']}: "
@@ -419,22 +483,32 @@ def run_kriging(files, p, out: Path) -> RunResult:
         raise ValueError("the composites need x, y, z coordinates - run Composite samples with collar and survey "
                          "files first")
     model = parse_variogram(p["variogram"], float(p["azimuth"]), float(p["dip"]), float(p["rake"]))
+    pre: list[str] = []
+    comps = _top_cut(comps, p.get("top_cut", ""), pre)
     blocks, source = _blocks_for(files, comps, p["block_size"])
+    if str(p.get("wireframes") or "").strip():
+        comps, blocks = _wireframe_domain(p["wireframes"], str(p.get("wireframe_domain") or "ORE"), comps, blocks,
+                                          pre)
+    grades = _pick_grades(comps.columns, p.get("grades", ""))
+    if grades is not None and "density" in comps.columns and p.get("density", True) not in (False, "false", ""):
+        grades = [*grades, "density"]
     by_domain = bool(p.get("by_domain")) and "domain" in blocks.columns and "domain" in comps.columns
     disc = tuple(int(float(v)) for v in str(p["discretisation"]).replace(",", " ").split())
     if len(disc) != 3:
         raise ValueError("discretisation should be three whole numbers, e.g. 2 2 2")
-    est = kriging(blocks, comps, model, search_factor=float(p["search_factor"]),
+    est = kriging(blocks, comps, model, grades, search_factor=float(p["search_factor"]),
                   max_samples=int(float(p["max_samples"])), min_samples=int(float(p["min_samples"])),
                   discretisation=disc, by_domain=by_domain)
     est.to_csv(out / "block_model_ok.csv", index=False)
     g = list(grade_columns(est.columns))
     done = int(est[g[0]].notna().sum()) if g else 0
-    lines = [f"{len(est)} blocks ({source}); {done} estimated by ordinary kriging, {len(est) - done} left empty",
+    lines = pre + [f"{len(est)} blocks ({source}); {done} estimated by ordinary kriging, {len(est) - done} left empty",
              f"variogram: {model.describe()}",
              "by domain" if by_domain else "without domains"]
     if done:
         lines.append(f"median slope of regression {est['slope'].median():.2f} (closer to 1 is better)")
+    if "density" in est.columns and est["density"].notna().any():
+        lines.append(f"density estimated too: mean {est['density'].mean():.2f} t/m3 (tonnes use it)")
     lines.append("-> block_model_ok.csv")
     return RunResult(lines)
 
@@ -550,8 +624,7 @@ def run_ore_map(files, p, out: Path) -> RunResult:
     if not p.get("crs"):
         raise ValueError("give the coordinate system of the blocks, e.g. EPSG:32633, or the name of a local mine grid")
     swaps: list[str] = []
-    rule = re.sub(r"\b[A-Za-z]{1,3}_(?:gpt|ppm)\b",
-                  lambda m: _map_grades({m.group(0): 0}, blocks.columns, swaps).popitem()[0], str(p["rule"]))
+    rule = _rule_for(p["rule"], blocks.columns, swaps)
     try:
         ore = blocks.eval(rule).astype(bool)
     except Exception as exc:  # noqa: BLE001 - shown to the user in plain words
@@ -784,7 +857,9 @@ RECIPES: list[Recipe] = [
             Param("residual", "End of each run", "choice", "equal", RESIDUAL,
                   "equal: equal lengths, no short end piece; keep: short last piece; drop: drop a short last piece"),
             Param("min_coverage", "Minimum part of a composite that must have a grade", "number", 0.5),
-            Param("by_domain", "Break composites where the domain changes", "check", True)),
+            Param("by_domain", "Break composites where the domain changes", "check", True),
+            Param("top_cut", "Top-cut (grade=cap, ...)", "text", "",
+                  "e.g. Au_ppm=15; the uncapped grade is kept as <grade>_uncut")),
            run_composite),
     Recipe("estimate", "B", "Estimate block grades (IDW)",
            "Inverse-distance estimation by domain - the Simple level. Use your block file, or a grid over the "
@@ -823,7 +898,14 @@ RECIPES: list[Recipe] = [
             Param("min_samples", "Fewest composites per block", "number", 4),
             Param("discretisation", "Block discretisation (x y z)", "text", "2 2 2"),
             Param("block_size", "Block size if there is no block file (m)", "text", "5, 5, 5"),
-            Param("by_domain", "Use only composites of the block's domain", "check", True)), run_kriging),
+            Param("by_domain", "Use only composites of the block's domain", "check", True),
+            Param("grades", "Grades to estimate (empty = every grade)", "text", "",
+                  "Elements or columns, e.g. Au, Cu or Au_ppm"),
+            Param("top_cut", "Top-cut before kriging (grade=cap, ...)", "text", "", "e.g. Au_ppm=15"),
+            Param("wireframes", "Estimate only inside wireframes (file paths or patterns, ; separated)", "text", "",
+                  "Surpac .str/.dtm or Micromine .tridb, e.g. D:/model/*_unit_*.str"),
+            Param("wireframe_domain", "Domain name for the wireframes", "text", "ORE"),
+            Param("density", "Also estimate density when the composites have it", "check", True)), run_kriging),
     Recipe("cutoff_classes", "C", "Cut-off classes",
            "Ore, mineralised or waste for every block, by grade cut-offs or one metal equivalent; tonnes, grade "
            "and metal per class.",

@@ -231,6 +231,7 @@ class App:
                "params": {**src.params, **given}, "counts": {t: len(df) for t, df in tables.items()},
                "n_errors": int((issues["level"] == "error").sum()) if len(issues) else 0,
                "picked": picked, "demo": bool(demo), "tables": sorted(tables), "skipped": skipped,
+               "results": src.results,
                "connected_at": dt.datetime.now().isoformat(timespec="seconds")}
         self.source_settings.write_text(json.dumps(cfg, indent=2, default=str), encoding="utf-8")
         if not demo:                                     # the demo is one button away; recent is for your own
@@ -402,6 +403,9 @@ class App:
         meta["run"] = final.name
         (final / "run.json").write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
         meta["files"] = sorted(p.name for p in final.iterdir() if p.is_file() and p.name != "run.json")
+        if status == "ok" and use_source and source.get("results"):
+            meta["summary"] = meta["summary"] + [save_results(source["results"], final, meta,
+                                                              (source.get("params") or {}).get("dataset"))]
         meta["issues"] = json.loads(issues.head(MAX_ISSUES_SHOWN).to_json(orient="records", default_handler=str)) \
             if len(issues) else []
         meta["ok"] = status == "ok"
@@ -427,6 +431,59 @@ class App:
         except ValueError:
             return None
         return p if p.is_file() else None
+
+
+def save_results(db_path: str, folder: Path, meta: dict, dataset=None) -> str:
+    """Append a run's CSV outputs to a results DuckDB: one table per task and file (``results.<task>__<file>``,
+    with ``run`` and ``dataset`` columns) and one row in ``results.runs``. Never used for a source database that is
+    not a DuckDB file."""
+    import re
+
+    try:
+        import duckdb
+    except ImportError:
+        return "results not saved to the database: the duckdb package is not installed"
+    path = Path(db_path)
+    if path.suffix.lower() != ".duckdb":
+        return "results not saved: the results database must be a .duckdb file"
+    try:
+        con = duckdb.connect(str(path))
+    except Exception as exc:   # noqa: BLE001 - e.g. the file is open in another program
+        return f"results not saved to the database ({type(exc).__name__}: {str(exc).splitlines()[0][:120]})"
+    saved = []
+    try:
+        con.execute("CREATE SCHEMA IF NOT EXISTS results")
+        for csv in sorted(folder.glob("*.csv")):
+            if csv.name == "issues.csv" or csv.stat().st_size == 0:
+                continue
+            df = pd.read_csv(csv, low_memory=False)
+            if df.empty:
+                continue
+            df.insert(0, "run", meta["run"])
+            df.insert(1, "dataset", dataset)
+            table = "results." + re.sub(r"[^A-Za-z0-9_]", "_", f"{meta['recipe']}__{csv.stem}").lower()
+            con.register("_df", df)
+            con.execute(f"CREATE TABLE IF NOT EXISTS {table} AS SELECT * FROM _df LIMIT 0")
+            have = {r[0] for r in con.execute(f"DESCRIBE {table}").fetchall()}
+            for col, typ, *_ in con.execute("DESCRIBE SELECT * FROM _df").fetchall():
+                if col not in have:              # a later run with a new output column
+                    con.execute(f'ALTER TABLE {table} ADD COLUMN "{col}" {typ}')
+            con.execute(f"INSERT INTO {table} BY NAME SELECT * FROM _df")
+            con.unregister("_df")
+            saved.append(table.split(".", 1)[1])
+        row = pd.DataFrame([{"run": meta["run"], "recipe": meta["recipe"], "title": meta.get("title"),
+                             "status": meta.get("status"), "dataset": dataset, "started": meta.get("started"),
+                             "finished": meta.get("finished"), "minegeo": meta.get("minegeo"),
+                             "params": json.dumps(meta.get("params"), default=str), "folder": str(folder),
+                             "tables": ", ".join(saved)}])
+        con.register("_row", row)
+        con.execute("CREATE TABLE IF NOT EXISTS results.runs AS SELECT * FROM _row LIMIT 0")
+        con.execute("INSERT INTO results.runs BY NAME SELECT * FROM _row")
+    except Exception as exc:   # noqa: BLE001 - the run itself is fine; only the copy failed
+        return f"results not saved to the database ({type(exc).__name__}: {str(exc).splitlines()[0][:120]})"
+    finally:
+        con.close()
+    return f"results also saved to {path.name}: {len(saved)} table(s) in schema results"
 
 
 def _page() -> bytes:

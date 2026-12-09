@@ -5,6 +5,22 @@ release may change. Each entry lists **Upgrade notes** when existing scripts nee
 
 ## Unreleased
 
+## 1.3.0 - 2026-12-09
+
+### Added
+- **Surpac wireframes**: `minegeo.core.wireframe.read_surpac` reads Surpac binary `.str` / `.dtm` pairs;
+  `load_wireframes` takes file paths or patterns (Surpac and Micromine `.tridb`), `inside_any` tests points.
+- **Kriging inside wireframes**: the kriging form takes wireframe files; composites and blocks outside them are
+  left out and the inside gets a domain name. Also new on the form: grades to estimate (e.g. `Au`), a top-cut, and
+  density estimated with the grades when the composites carry it (tonnes then use the block density).
+- **Top-cut** on the compositing and kriging forms (`Au_ppm=15`); the uncapped value is kept as `<grade>_uncut`.
+- **Density through compositing**: an interval `density` column is composited (mean of the measured part).
+- **Run results saved to a DuckDB**: a source file with `results: same` (or a `.duckdb` path) gets every run's CSV
+  outputs appended in schema `results` and a row in `results.runs`; never written to Access, ODBC or SQLite.
+
+### Fixed
+- Reconciliation's ore rule finds `Au_ppm` when it says `Au_gpt` (and the reverse), like ore polygons.
+
 ## 1.2.2 - 2026-12-09
 
 ### Changed

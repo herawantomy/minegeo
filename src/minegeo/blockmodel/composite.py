@@ -76,10 +76,11 @@ def composite(intervals: pd.DataFrame, length: float, *, by_domain: bool = True,
     if missing:
         raise ValueError(f"the interval table needs column(s) {', '.join(missing)}")
     grades = list(grade_columns(intervals.columns))
+    extra = ["density"] if "density" in intervals.columns else []      # carried along, no coverage rule
     df = intervals.copy()
     df["from_m"] = pd.to_numeric(df["from_m"], errors="coerce")
     df["to_m"] = pd.to_numeric(df["to_m"], errors="coerce")
-    for g in grades:
+    for g in grades + extra:
         df[g] = pd.to_numeric(df[g], errors="coerce")
 
     rows: list[dict] = []
@@ -99,7 +100,7 @@ def composite(intervals: pd.DataFrame, length: float, *, by_domain: bool = True,
     for hole, h in df.groupby("hole_id", sort=False):
         for dom, run in _runs(h, by_domain):
             f, t = run["from_m"].to_numpy(), run["to_m"].to_numpy()
-            gv = {g: run[g].to_numpy(float) for g in grades}
+            gv = {g: run[g].to_numpy(float) for g in grades + extra}
             for a, b in _cuts(f.min(), t.max(), length, residual, min_coverage):
                 ov = np.clip(np.minimum(t, b) - np.maximum(f, a), 0.0, None)
                 clen = b - a
@@ -116,8 +117,11 @@ def composite(intervals: pd.DataFrame, length: float, *, by_domain: bool = True,
                                            "message": f"{g}: only {kl:.2f} of {clen:.2f} m has a grade; left empty"})
                     else:
                         rec[g] = float(np.nansum(gv[g] * known) / kl)
+                for g in extra:
+                    known = ov * ~np.isnan(gv[g])
+                    rec[g] = float(np.nansum(gv[g] * known) / known.sum()) if known.sum() > 0 else np.nan
                 rows.append(rec)
-    cols = ["hole_id", "from_m", "to_m", "length", "domain", "n_samples", "coverage", *grades]
+    cols = ["hole_id", "from_m", "to_m", "length", "domain", "n_samples", "coverage", *grades, *extra]
     comps = pd.DataFrame(rows, columns=cols)
     if not by_domain or "domain" not in intervals.columns:
         comps = comps.drop(columns="domain")

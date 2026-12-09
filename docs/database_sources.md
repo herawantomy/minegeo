@@ -54,6 +54,14 @@ tables:
     columns: {hole_id: HoleID, from_m: DepthFrom, to_m: DepthTo, sample_id: SampleID, Au_ppm: Au, Cu_pct: Cu}
 ```
 
+### Saving run results
+
+Add `results: same` to a DuckDB source file (or `results: path/to/results.duckdb`) and every task that runs with
+**Run on database** also appends its CSV outputs to that DuckDB: one table per task and output in the schema
+`results` (for example `results.kriging__block_model_ok`, `results.recon_chain__recon_factors`), each row with
+the `run` and `dataset`, plus one row per run in `results.runs`. The run folder is still written as before. Results
+are only ever written to a `.duckdb` file: an Access, ODBC or SQLite source is never written to.
+
 Name the grade columns `<Element>_<unit>`, for example `Au_ppm`, `Au_gpt` or `Cu_pct` (see
 [data_contract.md](data_contract.md)), so that MineGeo knows their units.
 

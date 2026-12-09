@@ -1,3 +1,3 @@
 """MineGeo: daily mine geology workflows in plain Python."""
 
-__version__ = "1.2.2"
+__version__ = "1.3.0"

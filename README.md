@@ -42,8 +42,9 @@ pip install git+https://github.com/herawantomy/minegeo.git
 minegeo app
 ```
 
-`minegeo app` opens the browser app at `http://127.0.0.1:8560`. Every task has a **Try on demo data** button. To
-use MineGeo from Python instead:
+`minegeo app` opens the browser app at `http://127.0.0.1:8560`. Press **Connect demo database** on the home page:
+a synthetic mine with drillholes, block models, surveys and production data. Every task then runs with **Run on
+database**. To use MineGeo from Python instead:
 
 ```python
 from minegeo.blockmodel import composite, kriging, make_grid, parse_variogram
@@ -148,7 +149,8 @@ example in the docs.
 ## The app
 
 Double-click `Start_MineGeo.bat` (or run `minegeo app`). The app opens in the browser at `http://127.0.0.1:8560`:
-five tiles for the stages, a form for each task, a **Try on demo data** button, and **Repeat last run**. It runs on
+a **Database** card (connect the demo database or your own: DuckDB, SQLite, Access or ODBC), five tiles for the
+stages, a form for each task with **Run on database**, and **Repeat last run**. It runs on
 this computer only, makes no internet calls and stops by itself 30 minutes after the page is closed.
 
 Every run gets its own folder (default `<home>/MineGeo/runs/<date_time>_<task>/`) holding a copy of the input

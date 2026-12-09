@@ -60,17 +60,19 @@ setInterval(()=>fetch("/api/ping").catch(()=>{}),60000);
 
 function dbHtml(){const d=S.source;
 if(d.connected){const c=d.counts||{},par=Object.entries(d.params||{});
-return `<div class="card db" style="margin-bottom:16px"><b>Database</b> <span class="badge">connected</span>
+return `<div class="card db" style="margin-bottom:16px"><b>Database</b> <span class="badge">connected</span>${d.demo?' <span class="badge">demo data</span>':""}
 <p>${esc(d.describe)}: ${Object.entries(c).map(([t,n])=>`${esc(t)} ${Number(n).toLocaleString()} rows`).join(", ")}${d.n_errors?` <span class="err">(${d.n_errors} data errors - run "Read from a database" to see them)</span>`:""}</p>
 ${par.length?`<div class="ctl" style="margin-top:8px">${par.map(([k,v])=>`<label>${esc(k)} <input type="text" data-dbp="${esc(k)}" value="${esc(v)}" style="width:140px"></label>`).join("")}</div>`:""}
 <div class="btns"><button class="sec" onclick="reloadDb()">Reload${par.length?" with these values":""}</button><button class="sec" onclick="disconnectDb()">Change database</button></div>
-<p class="muted" style="font-size:12px;margin-top:6px">Tasks that need collar, survey or assays now have a <b>Run on database</b> button. MineGeo only reads from the database.</p></div>`}
+<p class="muted" style="font-size:12px;margin-top:6px">Every task now has a <b>Run on database</b> button: inputs you leave empty are read from the matching database table. MineGeo only reads from the database.</p></div>`}
 const o=S.opts||{kinds:[],layouts:[],dsns:[],recent:[]},k=S.pickKind||"duckdb";
 const kinds=o.kinds.map(x=>`<option value="${x.id}" ${x.id===k?"selected":""}>${esc(x.label)}</option>`).join("");
 const lays=o.layouts.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
 const what=k==="odbc"?"ODBC data source, or a connection string":k==="file"?"Source file (.yaml)":"Database file";
 let h=`<div class="card db" style="margin-bottom:16px"><b>Database</b> <span class="badge">not connected</span>
-<p>Read collar, survey and assays straight from a database (read-only), instead of choosing CSV files for every task.</p>
+<p>Read your data straight from a database (read-only), instead of choosing files for every task.</p>
+<div class="btns" style="margin-top:8px"><button onclick="connectDemo()">Connect demo database</button><span class="muted" style="font-size:13px;align-self:center">A synthetic open-pit and underground mine with drillholes, block models, surveys and production data, to try every task.</span></div>
+<p class="muted" style="margin:14px 0 0;font-size:13px"><b>Or connect your own database:</b></p>
 <div class="form" style="margin-top:10px">
 <label class="f"><span>Database type</span><select id="dbkind" onchange="S.pickKind=this.value;home()">${kinds}</select></label>
 <label class="f"><span>${what}</span><span class="btns" style="margin:0"><input type="text" id="dbtarget" list="dsnlist" style="flex:1;max-width:520px" placeholder="${k==="odbc"?"choose from the list or type":"choose with Browse..."}">
@@ -80,6 +82,9 @@ ${k!=="file"?`<label class="f"><span>Table layout</span><select id="dblayout">${
 <div class="btns"><button onclick="connectDb()">Connect</button></div><p id="dbmsg" class="err" style="margin:0"></p></div>`;
 if(o.recent.length)h+=`<p class="muted" style="margin:12px 0 4px;font-size:13px">Recent databases</p><div class="btns">${o.recent.map((r,i)=>`<button class="sec" onclick="recentDb(${i})">${esc(r.label)}</button>`).join("")}</div>`;
 return h+"</div>"}
+async function connectDemo(){const m=$("#dbmsg");if(m)m.textContent="Preparing the demo database (a few seconds the first time)...";
+document.querySelectorAll(".db button").forEach(b=>b.disabled=true);const r=await api("/api/source/demo",{});
+if(r.ok){S.source=r;await loadOpts();home()}else{document.querySelectorAll(".db button").forEach(b=>b.disabled=false);if($("#dbmsg"))$("#dbmsg").textContent=r.error}}
 async function loadOpts(){S.opts=await api("/api/source/options")}
 async function browseDb(){const kind=$("#dbkind").value;const r=await api("/api/source/pick",{kind});if(r.ok)$("#dbtarget").value=r.path;else if(r.error)$("#dbmsg").textContent=r.error}
 async function connectDb(){const kind=$("#dbkind").value,target=($("#dbtarget").value||"").trim(),layout=$("#dblayout")?$("#dblayout").value:"";
@@ -99,7 +104,7 @@ h+=`<div class="tile" onclick="stage('${k}')"><div class="letter">${k}</div><h3>
 <div class="n">${live} ready${rs.length>live?`, ${rs.length-live} coming`:""}</div></div>`}
 h+='</div>'+runsHtml(S.runs,"Recent runs");m.innerHTML=h}
 
-function runsHtml(runs,title){if(!runs.length)return`<section><h2>${title}</h2><p class="muted">No runs yet. Pick a stage above; every recipe can try the demo data first.</p></section>`;
+function runsHtml(runs,title){if(!runs.length)return`<section><h2>${title}</h2><p class="muted">No runs yet. Connect the demo database above to try every task, or pick a stage and choose your own files.</p></section>`;
 let h=`<section><h2>${title}</h2><div class="card scroll"><table class="runs-list"><tr><th>When</th><th>Task</th><th>Result</th><th></th></tr>`;
 for(const r of runs.slice(0,15)){const st=r.status==="ok"?"ok":"failed";
 h+=`<tr><td>${esc((r.started||"").replace("T"," "))}</td><td>${esc(r.title||r.recipe)}${r.demo?' <span class="badge">demo</span>':""}${r.database?' <span class="badge">database</span>':""}</td>
@@ -120,8 +125,8 @@ if(p.kind==="choice")inp=`<select data-param="${p.name}">${p.choices.map(c=>`<op
 else if(p.kind==="check")inp=`<span><input type="checkbox" data-param="${p.name}" ${v?"checked":""}> yes</span>`;
 else inp=`<input type="${p.kind==="number"?"number":"text"}" step="any" data-param="${p.name}" value="${esc(v)}">`;
 h+=`<label class="f"><span>${esc(p.label)}</span>${inp}${p.help?`<small>${esc(p.help)}</small>`:""}</label>`}
-h+=`<div class="btns"><button id="run" onclick="go('${id}',false)">Run</button>${r.has_db&&S.source.connected?`<button class="sec" onclick="go('${id}',false,true)" title="${esc(S.source.describe)}">Run on database</button>`:""}${r.has_demo?`<button class="sec" onclick="go('${id}',true)">Try on demo data</button>`:""}
-${last?`<button class="sec" onclick="repeat('${esc(last.run)}','${id}')">Repeat last run</button>`:""}</div><p class="muted" style="font-size:12px;margin:0">* required${r.has_db&&S.source.connected?" (or Run on database: collar, survey and assay files you leave empty are read from the database)":""}. Your files are copied into a new run folder; the originals are not changed.</p></div><div class="result" id="result"></div>`;
+h+=`<div class="btns"><button id="run" onclick="go('${id}',false)">Run</button>${r.has_db&&S.source.connected?`<button class="sec" onclick="go('${id}',false,true)" title="${esc(S.source.describe)}">Run on database</button>`:""}
+${last?`<button class="sec" onclick="repeat('${esc(last.run)}','${id}')">Repeat last run</button>`:""}</div><p class="muted" style="font-size:12px;margin:0">* required${r.has_db&&S.source.connected?" (or Run on database: inputs you leave empty are read from the database)":r.has_db?" - or connect a database on the home page (the demo database works for every task) and use Run on database":""}. Your files are copied into a new run folder; the originals are not changed.</p></div><div class="result" id="result"></div>`;
 $("#main").innerHTML=h}
 
 function readB64(file){return new Promise((ok,bad)=>{const fr=new FileReader();fr.onload=()=>ok(fr.result.split(",")[1]);fr.onerror=bad;fr.readAsDataURL(file)})}

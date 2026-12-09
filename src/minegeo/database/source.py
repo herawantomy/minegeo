@@ -56,7 +56,8 @@ import yaml
 from minegeo.core.contract import validate
 
 KINDS = ("duckdb", "sqlite", "access", "odbc")
-TABLES = ("collar", "survey", "interval")
+TABLES = ("collar", "survey", "interval")       # checked against the data contract; other tables are read as they are
+_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ACCESS_DRIVER = "Microsoft Access Driver (*.mdb, *.accdb)"
 _WRITE_WORDS = ("insert", "update", "delete", "merge", "drop", "alter", "create", "truncate", "grant", "revoke",
                 "exec", "execute", "call", "attach", "detach", "copy", "install", "load", "pragma", "vacuum",
@@ -84,8 +85,8 @@ def load_source(path: str | Path) -> Source:
     """Read and check a source file (YAML).
 
     Raises:
-        ValueError: unknown ``kind``, no database file or connection, no tables, an unknown table name, or a table
-            with neither ``from`` nor ``query``.
+        ValueError: unknown ``kind``, no database file or connection, no tables, a table name that is not a plain
+            name, or a table with neither ``from`` nor ``query``.
     """
     path = Path(path)
     with open(path, encoding="utf-8") as fh:
@@ -114,8 +115,8 @@ def source_from_dict(spec: Mapping, base: str | Path | None = None) -> Source:
     if not tables:
         raise ValueError("the source file has no tables (collar, survey, interval)")
     for t, ts in tables.items():
-        if t not in TABLES:
-            raise ValueError(f"unknown table '{t}': use {', '.join(TABLES)}")
+        if not _NAME.match(str(t)):
+            raise ValueError(f"table name '{t}' must be letters, digits and _ (e.g. collar, survey, interval, blocks)")
         if not isinstance(ts, Mapping) or not (ts.get("from") or ts.get("query")):
             raise ValueError(f"table '{t}' needs 'from' (a database table) or 'query' (a SELECT)")
     return Source(kind=kind, target=target, tables={k: dict(v) for k, v in tables.items()},
@@ -222,7 +223,8 @@ def read_source(source: Source | str | Path, tables: list[str] | tuple[str, ...]
 
     Args:
         source: a :class:`Source` or the path of a source file.
-        tables: which of ``collar``, ``survey``, ``interval`` to read (default: every table in the source).
+        tables: which tables to read (default: every table in the source); ``collar``, ``survey`` and
+            ``interval`` are checked against the data contract, other tables are read as they are.
         params: values for the ``:name`` placeholders, over the source file's own ``params``.
 
     Returns:
@@ -234,7 +236,7 @@ def read_source(source: Source | str | Path, tables: list[str] | tuple[str, ...]
             a mapped database column is missing from the result.
     """
     src = load_source(source) if isinstance(source, (str, Path)) else source
-    wanted = list(tables or [t for t in TABLES if t in src.tables])
+    wanted = list(tables or src.tables)
     unknown = [t for t in wanted if t not in src.tables]
     if unknown:
         raise ValueError(f"the source has no {', '.join(unknown)} table")
@@ -261,6 +263,8 @@ def read_source(source: Source | str | Path, tables: list[str] | tuple[str, ...]
         con.close()
     checks = []
     for t, df in out.items():
+        if t not in TABLES:                          # only collar, survey and interval have a contract check here
+            continue
         iss = validate(df, t, out.get("collar") if t != "collar" else None)
         if len(iss):
             checks.append(iss.assign(table=t))

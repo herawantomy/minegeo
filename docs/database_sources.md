@@ -1,5 +1,12 @@
 # Reading data straight from a database
 
+> **Try it first with the demo database.** Press **Connect demo database** on the app's home page. MineGeo builds
+> a database from the synthetic demo mine (DuckDB, or SQLite without the duckdb package) and connects it. It
+> holds a table for every task input: `collar`, `survey`, `interval`, `composites`, `gc_composites`, `blocks`,
+> `gc_blocks`, `surface_before`, `surface_after`, `ore_polygons`, `recon_stages`, `stockpile_template`,
+> `mill_template`, QA/QC tables and more. Every task then runs with **Run on database**. The same tables can be made
+> from Python with `minegeo.toolkit.demo_db.build_demo_database(path, "examples/demo_mine")`.
+
 MineGeo can read the **collar**, **survey** and **interval** (sample and assay) tables straight from a database,
 instead of from CSV files. Four kinds of database are supported:
 
@@ -84,8 +91,10 @@ repository.
 4. **Connect** reads every table once, shows the row counts and remembers the database. **Recent databases**
    reconnects with one click, and the values in `params` (e.g. a dataset or project) can be changed on the card.
 
-Every task that needs collar, survey or assay data then has a **Run on database** button. Any of those files that
-you leave empty are read from the database, and the copy used is saved in the run folder. The task **Read from a
+Every task then has a **Run on database** button. Each input you leave empty is read from the database table of the
+same name (`collar`, `survey`, `interval` for assays, `blocks`, `composites`, ...), and the copy used is saved in
+the run folder. A coordinate-system field left empty is filled from the database collars when they all carry one
+`crs` value. The task **Read from a
 database** (stage A) saves the tables as CSV files and checks them against the data contract.
 
 **From the command line:**

@@ -63,7 +63,7 @@ class Recipe:
     def public(self) -> dict:
         return {"id": self.id, "stage": self.stage, "title": self.title, "description": self.description,
                 "planned": self.planned, "has_demo": any(f.demo for f in self.files) or self.id == "prod_template",
-                "has_db": any(f.demo in ("collar", "survey", "assay") for f in self.files),
+                "has_db": any(f.demo for f in self.files),
                 "files": [f.__dict__ for f in self.files],
                 "params": [{**p.__dict__, "choices": list(p.choices)} for p in self.params]}
 

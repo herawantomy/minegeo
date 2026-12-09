@@ -135,7 +135,7 @@ def test_named_parameters_become_placeholders():
     ({"database": {"kind": "sqlite"}, "tables": {"collar": {"from": "t"}}}, "path"),
     ({"database": {"kind": "odbc"}, "tables": {"collar": {"from": "t"}}}, "connection"),
     ({"database": {"kind": "sqlite", "path": "x"}}, "no tables"),
-    ({"database": {"kind": "sqlite", "path": "x"}, "tables": {"assays": {"from": "t"}}}, "unknown table"),
+    ({"database": {"kind": "sqlite", "path": "x"}, "tables": {"my table": {"from": "t"}}}, "table name"),
     ({"database": {"kind": "sqlite", "path": "x"}, "tables": {"collar": {"columns": {}}}}, "from"),
 ])
 def test_bad_source_files_say_what_is_wrong(spec, match):

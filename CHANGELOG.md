@@ -5,6 +5,24 @@ release may change. Each entry lists **Upgrade notes** when existing scripts nee
 
 ## Unreleased
 
+## 1.2.0 - 2026-12-09
+
+### Changed
+- **The demo is now a database.** The **Try on demo data** button is gone from every task. Instead, the home
+  page has **Connect demo database**, which builds one database (DuckDB, or SQLite without duckdb) from the synthetic
+  demo mine, in the MineGeo standard layout, and connects it. Every task then runs with **Run on database**, so the
+  demo works exactly like your own database.
+- **Run on database fills any input**, not only collar, survey and assays: each empty input is read from the
+  database table of the same name (`blocks`, `composites`, `surface_before`, `ore_polygons`, `recon_stages`, ...).
+  Filled production templates are written back as template workbooks.
+- Database sources may hold any table. `collar`, `survey` and `interval` are still checked against the data
+  contract.
+
+### Added
+- The coordinate-system field of a task, when left empty, is filled from the connected database's collars (one
+  `crs` value), with a note in the result.
+- `minegeo.toolkit.demo_db.build_demo_database()` and `demo_tables()` (Experimental).
+
 ## 1.1.1 - 2026-12-08
 
 ### Fixed

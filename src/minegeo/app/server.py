@@ -48,7 +48,28 @@ DEMO_MINE_FILES = {"collar": "data/resource_collar.csv", "survey": "data/resourc
                    "ore_polygons": "data/ore_polygons.csv", "mill_template": "data/demo_mill_feed.xlsx"}
 MAX_ISSUES_SHOWN = 300
 # recipe inputs that a connected database can fill: demo key -> source table
-SOURCE_TABLES = {"collar": "collar", "survey": "survey", "assay": "interval"}
+SOURCE_TABLES = {"collar": "collar", "survey": "survey", "assay": "interval"}   # tables of the built-in layouts
+
+
+def _write_template_table(df: pd.DataFrame, table: str, target: Path) -> None:
+    """Write a database table as a filled template workbook (Data sheet, template type in the properties)."""
+    from openpyxl import load_workbook
+
+    from minegeo.production.template import SUBJECT_PREFIX
+    from minegeo.toolkit.demo_db import TEMPLATE_TABLES
+
+    df.to_excel(target, sheet_name="Data", index=False)
+    if table in TEMPLATE_TABLES:
+        wb = load_workbook(target)
+        wb.properties.subject = SUBJECT_PREFIX + TEMPLATE_TABLES[table]
+        wb.save(target)
+
+
+def input_table(f) -> str | None:
+    """The database table that fills a task input: named after the input's data key (``assay`` = ``interval``)."""
+    from minegeo.toolkit.demo_db import INPUT_TABLE
+
+    return INPUT_TABLE.get(f.demo, f.demo) if f.demo else None
 SOURCE_KINDS = [{"id": "duckdb", "label": "DuckDB file"}, {"id": "sqlite", "label": "SQLite file"},
                 {"id": "access", "label": "Microsoft Access file"},
                 {"id": "odbc", "label": "ODBC data source (e.g. SQL Server)"},
@@ -138,8 +159,24 @@ class App:
             return {"ok": False, "error": f"The file dialog could not open ({exc}); type the path instead."}
         return {"ok": bool(path), "path": str(Path(path)) if path else ""}
 
+    def connect_demo(self) -> dict:
+        """Build the demo database (once per MineGeo version) and connect it."""
+        from minegeo import __version__
+        from minegeo.toolkit.demo_db import build_demo_database
+
+        folder = self.runs.parent / "demo"
+        stem = f"minegeo_demo_{__version__}"
+        source = next((p for p in (folder / f"{stem}_source.yaml",) if p.exists()), None)
+        if source is None:
+            try:
+                _, source = build_demo_database(folder / f"{stem}.duckdb",
+                                                DEMO_MINE if (DEMO_MINE / "data").exists() else None)
+            except Exception as exc:   # noqa: BLE001 - shown in plain words
+                return {"ok": False, "error": f"The demo database could not be made ({type(exc).__name__}: {exc})"}
+        return self.connect_source(str(source), demo=True)
+
     def connect_source(self, path: str = "", params: dict | None = None, kind: str = "", target: str = "",
-                       layout: str = "standard") -> dict:
+                       layout: str = "standard", demo: bool = False) -> dict:
         """Connect a database and remember it for later runs.
 
         Either ``path`` (a source file) or ``kind`` + ``target`` (database file, or ODBC data source name /
@@ -183,10 +220,12 @@ class App:
         cfg = {"path": str(Path(path).resolve()), "name": src.name, "kind": src.kind, "describe": src.describe(),
                "params": {**src.params, **given}, "counts": {t: len(df) for t, df in tables.items()},
                "n_errors": int((issues["level"] == "error").sum()) if len(issues) else 0,
-               "picked": picked, "connected_at": dt.datetime.now().isoformat(timespec="seconds")}
+               "picked": picked, "demo": bool(demo), "tables": sorted(tables),
+               "connected_at": dt.datetime.now().isoformat(timespec="seconds")}
         self.source_settings.write_text(json.dumps(cfg, indent=2, default=str), encoding="utf-8")
-        self._remember({"label": src.describe(), "path": None if picked else cfg["path"], **(picked or {}),
-                        "params": cfg["params"]})
+        if not demo:                                     # the demo is one button away; recent is for your own
+            self._remember({"label": src.describe(), "path": None if picked else cfg["path"], **(picked or {}),
+                            "params": cfg["params"]})
         return {"ok": True, **self.source_status()}
 
     def _remember(self, item: dict) -> None:
@@ -198,6 +237,20 @@ class App:
         recent = [item] + [r for r in recent if (r.get("path"), r.get("kind"), r.get("target"), r.get("layout"))
                            != key]
         self.source_recent.write_text(json.dumps(recent[:6], indent=2, default=str), encoding="utf-8")
+
+    def _source_crs(self, source: dict) -> tuple[str, str | None]:
+        """The coordinate system of the connected database's collars (one value), with a note for the result."""
+        if "collar" not in (source.get("tables") or []):
+            return "", None
+        from minegeo.database.source import read_source
+        try:
+            collar = read_source(source["path"], ["collar"], source.get("params"))[0]["collar"]
+        except Exception:   # noqa: BLE001 - then the task asks for it as usual
+            return "", None
+        values = sorted({str(v) for v in collar.get("crs", pd.Series(dtype=str)).dropna() if str(v).strip()})
+        if len(values) != 1:
+            return "", None
+        return values[0], f"coordinate system {values[0]} taken from the database collars"
 
     def disconnect_source(self) -> dict:
         if self.source_settings.exists():
@@ -221,7 +274,7 @@ class App:
     def run(self, recipe_id: str, params: dict, files: dict, use_demo: bool = False,
             from_run: str | None = None, use_source: bool = False) -> dict:
         """Run a recipe; ``files`` maps input name -> {"filename", "b64"}; ``from_run`` repeats a past run;
-        ``use_source`` fills collar, survey and interval inputs from the connected database."""
+        ``use_source`` fills every empty input that has a table of the same name in the connected database."""
         if recipe_id not in BY_ID or BY_ID[recipe_id].run is None:
             return {"ok": False, "error": f"'{recipe_id}' is not available yet"}
         recipe = BY_ID[recipe_id]
@@ -230,7 +283,8 @@ class App:
             return {"ok": False, "error": "No database is connected. Connect one on the home page first."}
         db_tables: dict[str, pd.DataFrame] = {}
         if use_source:
-            wanted = sorted({SOURCE_TABLES[f.demo] for f in recipe.files if f.demo in SOURCE_TABLES
+            have = set(source.get("tables") or source.get("counts") or [])
+            wanted = sorted({input_table(f) for f in recipe.files if input_table(f) in have
                              and not ((files or {}).get(f.name) or {}).get("b64")})
             if wanted:
                 from minegeo.database.source import read_source
@@ -263,9 +317,14 @@ class App:
                 found = sorted(from_dir.glob(f"{f.name}__*"))
                 if found:
                     paths[f.name] = Path(shutil.copy2(found[0], inputs / found[0].name))
-            elif use_source and f.demo in SOURCE_TABLES and SOURCE_TABLES[f.demo] in db_tables:
-                target = inputs / f"{f.name}__database_{SOURCE_TABLES[f.demo]}.csv"
-                db_tables[SOURCE_TABLES[f.demo]].to_csv(target, index=False)
+            elif use_source and input_table(f) in db_tables:
+                table = input_table(f)
+                if f.accept == ".xlsx":                  # a filled template: the table goes on its Data sheet
+                    target = inputs / f"{f.name}__database_{table}.xlsx"
+                    _write_template_table(db_tables[table], table, target)
+                else:
+                    target = inputs / f"{f.name}__database_{table}.csv"
+                    db_tables[table].to_csv(target, index=False)
                 paths[f.name] = target
             elif use_demo and f.demo and self.demo_file(f.demo) is not None:
                 src = self.demo_file(f.demo)
@@ -277,11 +336,20 @@ class App:
                         f"The demo data for '{f.label}' is not installed. Choose your own file, or set the "
                         "MINEGEO_DEMO environment variable to the examples/demo_mine folder of the MineGeo "
                         "source (the offline installer does this for you).")}
+                if use_source:
+                    return {"ok": False, "error": f"The connected database has no table '{input_table(f)}' for "
+                                                  f"'{f.label}': choose a file for it."}
                 return {"ok": False, "error": f"Please choose a file for: {f.label}"}
         merged = {p.name: p.default for p in recipe.params}
-        if use_demo:
+        demo_mode = use_demo or (use_source and source.get("demo"))
+        if demo_mode:
             merged.update(recipe.demo_params)
-        merged.update({k: v for k, v in (params or {}).items() if v is not None})
+        # a field left empty on the page keeps the demo setting
+        merged.update({k: v for k, v in (params or {}).items()
+                       if v is not None and not (demo_mode and k in recipe.demo_params and str(v).strip() == "")})
+        crs_note = None
+        if use_source and "crs" in merged and not str(merged["crs"]).strip():
+            merged["crs"], crs_note = self._source_crs(source)
         if recipe_id == "db_read" and not str(merged.get("source") or "").strip() and source["connected"]:
             merged["source"] = source["path"]
             if not str(merged.get("params") or "").strip():
@@ -303,6 +371,8 @@ class App:
         try:
             res = recipe.run(paths, merged, work)
             status, summary, issues = "ok", res.summary, res.issues
+            if crs_note:
+                summary = [crs_note, *summary]
         except (ValueError, KeyError) as exc:
             status, summary, issues = "failed", [f"MineGeo could not run this: {exc}"], pd.DataFrame()
             log.append(traceback.format_exc())
@@ -415,6 +485,8 @@ def make_handler(app: App):
                 return self._json(app.connect_source(body.get("path", ""), body.get("params") or {},
                                                      body.get("kind", ""), body.get("target", ""),
                                                      body.get("layout", "standard")))
+            if u.path == "/api/source/demo":
+                return self._json(app.connect_demo())
             if u.path == "/api/source/pick":
                 return self._json(app.pick_file(body.get("kind", "")))
             if u.path == "/api/source/clear":

@@ -8,6 +8,10 @@
 [![Validation: 21 independent cases](https://img.shields.io/badge/validation-21%20independent%20cases-brightgreen)](docs/VALIDATION.md)
 [![Latest release](https://img.shields.io/github/v/release/herawantomy/minegeo?label=release)](https://github.com/herawantomy/minegeo/releases)
 
+![MineGeo app home: the five stages from drillhole data to reconciliation, connected to the synthetic demo database](docs/images/app_home.png)
+
+![Reconciliation for a period run on the demo database: F1 tonnage, grade and metal factors and a report pack](docs/images/reconciliation_result.png)
+
 MineGeo covers the daily work of a mine geologist, from drillhole data to the month-end reconciliation, in plain,
 transparent Python:
 

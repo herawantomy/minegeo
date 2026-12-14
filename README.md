@@ -36,8 +36,8 @@ offline.
   Windows on every change.
 - **Safe with data:** a missing value is never read as zero, input files are never modified, and data problems
   come back as an issues table instead of a crash.
-- **Ready to use:** it includes Excel templates for production data, an offline installer, and a synthetic demo
-  mine that runs the whole chain in about 10 seconds.
+- **Ready to use:** it includes Excel templates for production data, an offline installer, and the synthetic Demo Mine
+  (shared with GeoMinePlan and GeoOperate) that runs the whole chain.
 
 ## Quick start
 
@@ -178,11 +178,13 @@ minegeo prod-check filled_mill_feed.xlsx --out check_out
 
 ## Demo mine
 
-`examples/demo_mine/build_demo_mine.py` makes a complete synthetic mine and runs the whole chain on it in about
-10 seconds: one gold-silver vein drilled on a 25 m resource grid and a 5 m grade-control grid (same true grade),
-resource and GC block models, ore polygons, four weeks of open-pit benches and an underground drive, each week with
-its own survey, filled production templates, stockpile ledger, metallurgical balance and F1 / F2 / F3. The check
-report is `examples/demo_mine/results/demo_mine_check.md`. All data are made up.
+`examples/demo_mine` is the **Demo Mine**, one synthetic gold-silver mine shared with GeoMinePlan (pit and stope
+design) and GeoOperate (haulage), from the first drillhole to the reconciled month: 91 resource holes with QAQC
+(CRMs, blanks, duplicates), a kriged resource model, grade-control drilling and a GC model on every ore bench, a
+six-month open pit with weekly surveys and ore polygons, then an underground stage below the pit, truck movements from
+the simulated haulage plan, stockpile, mill feed, metallurgical balance and monthly F1 / F2 / F3. The "true" grade is
+known everywhere, so every model's bias can be measured. See [examples/demo_mine/README.md](examples/demo_mine/README.md);
+the check report is `examples/demo_mine/results/demo_mine_check.md`. All data are made up.
 
 ## Production templates
 

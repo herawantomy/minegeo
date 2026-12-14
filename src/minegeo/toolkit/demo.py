@@ -53,7 +53,7 @@ def demo_deposit(n_lines: int = 6, holes_per_line: int = 5, spacing: float = 25.
                 if rng.random() < 0.02:
                     au, ag = np.nan, np.nan                     # a few unsampled intervals
                 assays.append({"hole_id": hole, "from_m": float(f), "to_m": float(f + 1.0),
-                               "sample_id": f"S{len(assays) + 100001}", "domain": "VEIN" if in_vein else "HOST",
+                               "sample_id": f"S{len(assays) + 100001}", "domain": "LENS" if in_vein else "HOST",
                                "Au_gpt": au, "Ag_gpt": ag})
     return {"collar": pd.DataFrame(collars), "survey": pd.DataFrame(surveys), "assay": pd.DataFrame(assays)}
 

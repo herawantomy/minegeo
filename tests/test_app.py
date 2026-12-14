@@ -18,7 +18,7 @@ def test_demo_deposit_follows_contract():
     d = demo_deposit()
     assert validate(d["collar"], "collar").empty
     assert not (validate(d["assay"], "interval", d["collar"]).level == "error").any()
-    assert d["assay"].domain.eq("VEIN").any() and d["assay"].Au_gpt.isna().any()
+    assert d["assay"].domain.eq("LENS").any() and d["assay"].Au_gpt.isna().any()
 
 
 DEMO_MINE = Path(__file__).resolve().parents[1] / "examples" / "demo_mine"

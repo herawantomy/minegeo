@@ -5,6 +5,10 @@ release may change. Each entry lists **Upgrade notes** when existing scripts nee
 
 ## Unreleased
 
+- The demo mine (`examples/demo_mine`) is now the **Demo Mine** shared with GeoMinePlan and GeoOperate: one
+  deposit from resource drilling to six months of open pit, an underground stage, production and monthly F1 / F2 / F3.
+  The ore domain is `LENS` (was `VEIN`); the small built-in demo deposit uses the same name.
+
 ## 1.3.0 - 2026-12-09
 
 ### Added

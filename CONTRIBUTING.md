@@ -45,7 +45,8 @@ The same checks run on every pull request (see `.github/workflows/ci.yml`). A pu
 
 - One topic per pull request, with a short description of what changed and why.
 - Add a line under **Unreleased** in [CHANGELOG.md](CHANGELOG.md).
-- Keep demo data synthetic. If you change `examples/demo_mine/build_demo_mine.py`, rebuild the demo and commit
+- Keep demo data synthetic. The Demo Mine is shared with GeoMinePlan and GeoOperate: if you change
+  `examples/demo_mine/build_demo_mine.py`, rebuild the demo, update all three repositories and commit
   `data/` and `results/` together.
 
 By contributing you agree that your contribution is licensed under the MIT licence of this project, and that

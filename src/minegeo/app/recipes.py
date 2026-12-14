@@ -882,7 +882,7 @@ RECIPES: list[Recipe] = [
             Param("azimuth", "Major axis azimuth (degrees)", "number", 0.0),
             Param("dip", "Major axis dip (degrees, down positive)", "number", 0.0),
             Param("angle_tol", "Angle tolerance (degrees)", "number", 22.5)), run_variogram,
-           demo_params={"domain": "VEIN"}),
+           demo_params={"domain": "LENS"}),
     Recipe("kriging", "B", "Estimate block grades (kriging)",
            "Ordinary block kriging by domain - the Standard level. Type the variogram from the resource report or "
            "paste the model from the Variogram task.",
